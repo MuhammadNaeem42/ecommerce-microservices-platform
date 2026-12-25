@@ -2,15 +2,14 @@ package com.ujjaval.ecommerce.authenticationservice.service;
 
 import com.ujjaval.ecommerce.authenticationservice.entity.UserInfo;
 
-import java.security.NoSuchAlgorithmException;
-
 public interface AuthDataService {
 
     UserInfo findByUsername(String username);
 
     UserInfo findByEmail(String email);
 
-    void deleteByUsernamePassword(String username, String password) throws NoSuchAlgorithmException;
+    /** Stores a new user; the raw password in userInfo is hashed before it is saved. */
+    void createUserProfile(UserInfo userInfo);
 
-    void createUserProfile(UserInfo userInfo) throws NoSuchAlgorithmException;
+    void updateEncodedPassword(String username, String encodedPassword);
 }

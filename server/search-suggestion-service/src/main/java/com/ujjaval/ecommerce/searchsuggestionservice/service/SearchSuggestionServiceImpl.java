@@ -91,7 +91,11 @@ public class SearchSuggestionServiceImpl implements SearchSuggestionService {
     }
 
     public void loadSearchSuggestionToMap() {
-        String URL = System.getenv("COMMON_DATA_SERVICE_URL") + "/search-suggestion-list";
+        String baseUrl = System.getenv("COMMON_DATA_SERVICE_URL");
+        if (baseUrl == null || baseUrl.isBlank()) {
+            baseUrl = "http://localhost:9000";
+        }
+        String URL = baseUrl + "/search-suggestion-list";
 
         while (true) {
             try {

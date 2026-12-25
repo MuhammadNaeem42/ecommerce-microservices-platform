@@ -8,7 +8,7 @@ import MoreIcon from '@material-ui/icons/MoreVert';
 import Cookies from 'js-cookie';
 import {
     getDataViaAPI, setAuthDetailsFromCookie,
-    signOut, signOutUsingOAuth, setDefaultSearchSuggestions
+    signOut, setDefaultSearchSuggestions
 } from '../../../actions';
 import {connect, useDispatch} from 'react-redux'
 
@@ -20,7 +20,9 @@ import useNavBarStyles from "../../../styles/materialUI/navBarStyles";
 import TabList from "./tabList";
 import {Link} from "react-router-dom";
 import {useSelector} from "react-redux";
-import {ADD_TO_CART, LOAD_TABS_DATA, SET_GOOGLE_AUTH} from "../../../actions/types";
+import {ADD_TO_CART, LOAD_TABS_DATA} from "../../../actions/types";
+import ReceiptIcon from '@material-ui/icons/Receipt';
+import {ORDERS_ROUTE} from "../../../constants/react_routes";
 import log from "loglevel";
 import Hidden from "@material-ui/core/Hidden";
 import BagButton from "./bagButton";
@@ -43,7 +45,6 @@ const NavBar = props => {
     const [hamburgerBtnState, setHamburgerBtnState] = React.useState(false);
 
     const {isSignedIn, tokenId, firstName} = useSelector(state => state.signInReducer)
-    const googleAuthReducer = useSelector(state => state.googleAuthReducer)
     const tabsAPIData = useSelector(state => state.tabsDataReducer)
 
     const dispatch = useDispatch()
@@ -82,27 +83,6 @@ const NavBar = props => {
      */
     useEffect(() => {
         log.info(`[NavBar]: Component did update.`)
-
-        if (!googleAuthReducer.oAuth) {
-            window.gapi.load('client:auth2', () => {
-                window.gapi.client.init({
-                    clientId: process.env.REACT_APP_GOOGLE_AUTH_CLIENT_ID,
-                    scope: 'profile'
-                }).then(() => {
-                    const auth = window.gapi.auth2.getAuthInstance();
-                    dispatch({
-                        type: SET_GOOGLE_AUTH,
-                        payload: {
-                            firstName: auth.currentUser.get().getBasicProfile() ?
-                                auth.currentUser.get().getBasicProfile().getGivenName() : null,
-                            oAuth: auth
-                        }
-                    })
-                }).catch(function () {
-                    log.error(`[Navbar] Failed to load google OAuth`)
-                })
-            });
-        }
 
         if (isSignedIn === null) {
             // if user is not signed in then signed it in using
@@ -152,15 +132,8 @@ const NavBar = props => {
         }
     }
 
-    if (isSignedIn || googleAuthReducer.isSignedInUsingOAuth) {
-        let fName
-        if (firstName) {
-            fName = firstName
-        } else if (googleAuthReducer.isSignedInUsingOAuth) {
-            fName = googleAuthReducer.firstName
-        } else {
-            fName = "S"
-        }
+    if (isSignedIn) {
+        const fName = firstName ? firstName : "S"
 
         authIcon = <Avatar sizes="small"
                            style={{
@@ -178,15 +151,18 @@ const NavBar = props => {
     }
 
     const changeAuthStatusHandler = () => {
-        log.info(`[Navbar] handleSignOutClick isSignedIn = ${googleAuthReducer.isSignedInUsingOAuth}`)
-        if (googleAuthReducer.isSignedInUsingOAuth) {
-            props.signOutUsingOAuth(googleAuthReducer.oAuth)
-        } else if (tokenId && isSignedIn) {
+        log.info(`[Navbar] handleSignOutClick isSignedIn = ${isSignedIn}`)
+        if (tokenId && isSignedIn) {
             props.signOut()
         } else {
             history.push("/signin")
         }
         handleMobileMenuClose();
+    }
+
+    const changePageToOrdersHandler = () => {
+        history.push(ORDERS_ROUTE)
+        setMobileMoreAnchorEl(null);
     }
 
     const changePageToShoppingBagHandler = () => {
@@ -323,6 +299,12 @@ const NavBar = props => {
                                 {renderIndependentElem(changeAuthStatusHandler, authIcon, authLabel,
                                     2)}
 
+                                {isSignedIn ? <>
+                                    <div className={classes.growQuarter}/>
+                                    {renderIndependentElem(changePageToOrdersHandler,
+                                        <ReceiptIcon style={{color: "black"}}/>, "Orders", 0)}
+                                </> : null}
+
                                 <div className={classes.growQuarter}/>
 
                                 {renderIndependentElem(changePageToShoppingBagHandler, <BagButton/>,
@@ -338,6 +320,7 @@ const NavBar = props => {
                             authLabel={authLabel}
                             authBtnHandler={changeAuthStatusHandler}
                             bagBtnHandler={changePageToShoppingBagHandler}
+                            ordersBtnHandler={isSignedIn ? changePageToOrdersHandler : null}
                             mobileMoreAnchorEl={mobileMoreAnchorEl}
                             isMobileMenuOpen={isMobileMenuOpen}
                             handleMobileMenuClose={handleMobileMenuClose}
@@ -349,5 +332,5 @@ const NavBar = props => {
 
 export default connect(null, {
     setAuthDetailsFromCookie, signOut,
-    signOutUsingOAuth, getDataViaAPI, setDefaultSearchSuggestions
+    getDataViaAPI, setDefaultSearchSuggestions
 })(NavBar);

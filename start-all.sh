@@ -1,19 +1,12 @@
 #!/usr/bin/env bash
+# Builds and starts MySQL, Redis, MongoDB, all Spring Boot services and the React client.
+set -euo pipefail
+cd "$(dirname "$0")"
 
-# Stop and delete the containers
-#docker-compose down
+if [ ! -f .env ]; then
+  echo "Missing .env - copy .env.example to .env and fill in the values first." >&2
+  exit 1
+fi
 
-# Stop and delete the containers
-docker-compose stop 
-
-# Deleting network if available
-docker network rm spring-cloud-microservices
-
-# Creating network for services
-docker network create spring-cloud-microservices
-
-# Increasing default HTTP Timeout from 60 to 300
 export COMPOSE_HTTP_TIMEOUT=300
-
-# Start all services in background with -d flag
-docker-compose up --build
+docker compose up --build "$@"

@@ -1,91 +1,156 @@
 package com.ujjaval.ecommerce.selleraccountservice.service;
 
 import com.ujjaval.ecommerce.selleraccountservice.dao.nosql.SellerBulkInfoRepository;
-import com.ujjaval.ecommerce.selleraccountservice.dao.sql.*;
+import com.ujjaval.ecommerce.selleraccountservice.dao.sql.SellerInfoRepository;
+import com.ujjaval.ecommerce.selleraccountservice.dto.*;
 import com.ujjaval.ecommerce.selleraccountservice.entity.nosql.*;
 import com.ujjaval.ecommerce.selleraccountservice.entity.sql.SellerInfo;
-import com.ujjaval.ecommerce.selleraccountservice.model.UserInfo;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.ujjaval.ecommerce.selleraccountservice.exception.ApiException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Optional;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class SellerAccountDataServiceImpl implements SellerAccountDataService {
 
-    @Autowired
-    private SellerInfoRepository sellerInfoRepository;
+    private final SellerInfoRepository sellerInfoRepository;
+    private final SellerBulkInfoRepository sellerBulkInfoRepository;
 
-    @Autowired
-    private SellerBulkInfoRepository sellerBulkInfoRepository;
+    public SellerAccountDataServiceImpl(SellerInfoRepository sellerInfoRepository,
+                                        SellerBulkInfoRepository sellerBulkInfoRepository) {
+        this.sellerInfoRepository = sellerInfoRepository;
+        this.sellerBulkInfoRepository = sellerBulkInfoRepository;
+    }
 
-    public SellerInfo findSellerById(Integer sellerId) {
-        Optional<SellerInfo> result = sellerInfoRepository.findById(sellerId);
+    @Override
+    @Transactional
+    public SellerInfo createSeller(String username, CreateSellerRequest request) {
+        if (sellerInfoRepository.findByUsername(username).isPresent()) {
+            throw new ApiException(HttpStatus.CONFLICT, "You already have a seller account.");
+        }
+        SellerInfo seller = new SellerInfo();
+        seller.setUsername(username);
+        seller.setCompanyName(request.getCompanyName().trim());
+        seller.setAccountType(request.getAccountType());
+        seller.setLastLoginTime(Instant.now());
+        seller = sellerInfoRepository.save(seller);
 
-        SellerInfo sellerInfo = null;
+        sellerBulkInfoRepository.save(new SellerBulkInfo(seller.getId()));
+        return seller;
+    }
 
-        if(result.isPresent()) {
-            sellerInfo = result.get();
-        } else {
-            throw new RuntimeException("Seller Id is not present " + sellerId);
+    @Override
+    public SellerInfo findSellerById(int sellerId) {
+        return sellerInfoRepository.findById(sellerId)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Seller " + sellerId + " does not exist."));
+    }
+
+    @Override
+    @Transactional
+    public SellerInfo findSellerByUsername(String username) {
+        SellerInfo seller = sellerInfoRepository.findByUsername(username)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "You do not have a seller account yet."));
+        seller.setLastLoginTime(Instant.now());
+        return sellerInfoRepository.save(seller);
+    }
+
+    @Override
+    @Transactional
+    public SellerInfo updateSeller(int sellerId, String username, CreateSellerRequest request) {
+        SellerInfo seller = requireOwner(sellerId, username);
+        seller.setCompanyName(request.getCompanyName().trim());
+        seller.setAccountType(request.getAccountType());
+        return sellerInfoRepository.save(seller);
+    }
+
+    @Override
+    @Transactional
+    public SellerReview addReview(int sellerId, String reviewer, ReviewRequest request) {
+        SellerInfo seller = findSellerById(sellerId);
+        if (seller.getUsername().equals(reviewer)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "You cannot review your own seller account.");
         }
 
-        return sellerInfo;
+        SellerBulkInfo bulk = bulkInfo(sellerId);
+        SellerReview review = new SellerReview(request.getRating(),
+                request.getComment() == null ? null : request.getComment().trim(), now(), reviewer);
+        bulk.getSellerReview().add(review);
+        sellerBulkInfoRepository.save(bulk);
+
+        double average = bulk.getSellerReview().stream().mapToDouble(SellerReview::getRating).average().orElse(0);
+        seller.setRating((float) (Math.round(average * 10) / 10.0));
+        seller.setReviewCount(bulk.getSellerReview().size());
+        sellerInfoRepository.save(seller);
+        return review;
     }
 
-    public void save() {
-//        AddressInfo addressInfo1 = new AddressInfo("2600 bay area blvd.", "Apt. 304", "77058", "Tx", "USA");
-//        ContactInfo contactInfo = new ContactInfo("jmiller@gmail.com", "534636453", "345345353", null);
-//        BankInfo bankInfo1 = new BankInfo("john", "miller", "Chase bank", "34345834", "0003424653");
-//        BankInfo bankInfo2 = new BankInfo("john", "Filler", "Chase bank", "34345834", "0003424653");
-//        bankInfo1.setAddressInfo(addressInfo1);
-//        bankInfo1.setContactInfo(contactInfo);
-//        bankInfo2.setContactInfo(contactInfo);
-//        addressInfoRepository.save(addressInfo1);
-//        contactInfoRepository.save(contactInfo);
-//        bankInfoRepository.save(bankInfo1);
-//        bankInfoRepository.save(bankInfo2);
+    @Override
+    public List<SellerReview> getReviews(int sellerId) {
+        findSellerById(sellerId);
+        return bulkInfo(sellerId).getSellerReview();
     }
 
-    public void createSellerAccount(UserInfo userInfo) {
-        SellerInfo sellerInfo = new SellerInfo();
+    @Override
+    public SellerAccountNotification addNotification(int sellerId, NotificationRequest request) {
+        findSellerById(sellerId);
+        SellerBulkInfo bulk = bulkInfo(sellerId);
+        SellerAccountNotification notification = new SellerAccountNotification(request.getSeverityLevel(), false,
+                request.getNotificationMsg().trim(), now());
+        bulk.getSellerAccountNotification().add(notification);
+        sellerBulkInfoRepository.save(bulk);
+        return notification;
     }
 
-    public void saveInMongo() {
-
-        SellerReview sellerReview = new SellerReview(4.5, "Its really good!!",
-                "2023-01-01 10:10:10");
-
-        SellerAccountNotification sellerAccountNotification = new SellerAccountNotification(0,
-                false, "Your product #32425 is delivered", "2023-01-01 10:10:10");
-
-        SellerMessageDetails sellerMessageDetails = new SellerMessageDetails(1, 1,
-                "This is message body", "This is message subject",
-                "John Miller", "2023-01-01 10:10:10", true);
-        SellerMessage sellerMessage = new SellerMessage();
-
-        sellerMessage.getMsgThreadMap().put(1, new ArrayList<SellerMessageDetails>(Arrays.asList(sellerMessageDetails)));
-        SellerBulkInfo sellerBulkInfo = new SellerBulkInfo(324, sellerMessage,
-                new ArrayList<SellerReview>(Arrays.asList(sellerReview)),
-                new ArrayList<SellerAccountNotification>(Arrays.asList(sellerAccountNotification)));
-
-        sellerBulkInfoRepository.save(sellerBulkInfo);
+    @Override
+    public List<SellerAccountNotification> getNotifications(int sellerId, String username) {
+        requireOwner(sellerId, username);
+        return bulkInfo(sellerId).getSellerAccountNotification();
     }
 
-    public SellerBulkInfo findMongoAddressById() {
-        Optional<SellerBulkInfo> result = sellerBulkInfoRepository.findById(324);
+    @Override
+    public MessageResponse sendMessage(int sellerId, String sender, MessageRequest request) {
+        findSellerById(sellerId);
+        SellerBulkInfo bulk = bulkInfo(sellerId);
 
-        SellerBulkInfo sellerBulkInfo = null;
-
-        if(result.isPresent()) {
-            sellerBulkInfo = result.get();
-        } else {
-            throw new RuntimeException("Mongo Id is not present 324");
+        String threadId = request.getThreadId();
+        if (threadId == null || threadId.isBlank()) {
+            threadId = UUID.randomUUID().toString();
+        } else if (!bulk.getSellerMessage().getMsgThreadMap().containsKey(threadId)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "Message thread does not exist.");
         }
 
-        return sellerBulkInfo;
+        List<SellerMessageDetails> thread = bulk.getSellerMessage().thread(threadId);
+        SellerMessageDetails message = new SellerMessageDetails(thread.size() + 1, 0, request.getBody().trim(),
+                request.getSubject().trim(), sender, now(), false);
+        thread.add(message);
+        sellerBulkInfoRepository.save(bulk);
+        return new MessageResponse(threadId, message);
     }
 
+    @Override
+    public Map<String, List<SellerMessageDetails>> getMessageThreads(int sellerId, String username) {
+        requireOwner(sellerId, username);
+        return bulkInfo(sellerId).getSellerMessage().getMsgThreadMap();
+    }
+
+    private SellerInfo requireOwner(int sellerId, String username) {
+        SellerInfo seller = findSellerById(sellerId);
+        if (!seller.getUsername().equals(username)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only the owner of this seller account can do that.");
+        }
+        return seller;
+    }
+
+    private SellerBulkInfo bulkInfo(int sellerId) {
+        return sellerBulkInfoRepository.findById(sellerId).orElseGet(() -> new SellerBulkInfo(sellerId));
+    }
+
+    private static String now() {
+        return Instant.now().toString();
+    }
 }

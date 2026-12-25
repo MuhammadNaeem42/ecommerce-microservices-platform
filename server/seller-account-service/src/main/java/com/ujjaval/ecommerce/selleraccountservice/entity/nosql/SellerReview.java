@@ -4,6 +4,7 @@ import lombok.*;
 
 @Getter
 @Setter
+@NoArgsConstructor
 @AllArgsConstructor
 @ToString
 public class SellerReview {
@@ -14,4 +15,5 @@ public class SellerReview {
 
     private String timestamp;
 
+    private String reviewer;
 }

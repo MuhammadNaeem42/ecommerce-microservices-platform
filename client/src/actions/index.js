@@ -6,10 +6,7 @@ import {
     LOAD_FILTER_PRODUCTS,
     LOAD_FILTER_ATTRIBUTES,
     SHIPPING_ADDRESS_CONFIRMED,
-    PAYMENT_INFO_CONFIRMED,
     PAYMENT_RESPONSE,
-    HANDLE_GOOGLE_AUTH_SIGN_IN,
-    HANDLE_GOOGLE_AUTH_SIGN_OUT,
     PAYMENT_RESPONSE_ERROR, SEARCH_KEYWORD_ERROR, SEARCH_KEYWORD,
 } from './types';
 import {INTERNAL_SERVER_ERROR_CODE, BAD_REQUEST_ERROR_CODE} from '../constants/http_error_codes'
@@ -18,9 +15,28 @@ import history from "../history";
 import {Base64} from 'js-base64';
 import Cookies from 'js-cookie';
 import log from "loglevel";
-import {commonServiceAPI, authServiceAPI, searchSuggestionServiceAPI} from "../api/service_api";
-import axios from 'axios';
-import {DEFAULT_SEARCH_SUGGESTION_API, SEARCH_SUGGESTION_API} from "../constants/api_routes";
+import {commonServiceAPI, authServiceAPI, searchSuggestionServiceAPI, paymentServiceAPI} from "../api/service_api";
+import {
+    CONFIRM_PAYMENT_API,
+    CREATE_PAYMENT_INTENT_API,
+    DEFAULT_SEARCH_SUGGESTION_API,
+    SEARCH_SUGGESTION_API
+} from "../constants/api_routes";
+
+/** Extracts the server's error message from an axios error, falling back to a generic text. */
+export const apiErrorMessage = (err, fallback) => {
+    if (err && err.response && err.response.data) {
+        const data = err.response.data
+        if (typeof data === 'string' && data.length < 300) {
+            return data
+        }
+        if (data.error) {
+            return Array.isArray(data.details) && data.details.length > 0
+                ? `${data.error}: ${data.details.join(', ')}` : data.error
+        }
+    }
+    return fallback
+}
 
 export const setAuthDetailsFromCookie = savedResponse => {
     log.info(`[ACTION]: setTokenFromCookie savedResponse = ${savedResponse}`)
@@ -38,20 +54,13 @@ export const setShippingAddress = payload => {
     }
 }
 
-export const setPaymentInfo = payload => {
-    log.info(`[ACTION]: setPaymentInfo payload = ${JSON.stringify(payload)}`)
-    return {
-        type: PAYMENT_INFO_CONFIRMED,
-        payload: payload
-    }
-}
-
 export const signIn = formValues => async dispatch => {
     log.info(`[ACTION]: signIn API is invoked formValues = ${formValues}`)
 
     const hash = Base64.encode(`${formValues.username}:${formValues.password}`);
-    authServiceAPI.defaults.headers.common['Authorization'] = `Basic ${hash}`
-    const response = await authServiceAPI.post('/authenticate').catch(err => {
+    const response = await authServiceAPI.post('/authenticate', null, {
+        headers: {Authorization: `Basic ${hash}`}
+    }).catch(err => {
         log.info(`[ACTION]: dispatch HANDLE_SIGN_IN_ERROR err.message = ${err.message}`)
         dispatch({type: HANDLE_SIGN_IN_ERROR, payload: err.message});
     });
@@ -72,97 +81,32 @@ export const signIn = formValues => async dispatch => {
 export const signOut = () => {
     log.info(`[ACTION]: signOut Cookie is removed...`)
     Cookies.remove(AUTH_DETAILS_COOKIE)
+    // Stop Google from signing the user straight back in on the next visit.
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+        window.google.accounts.id.disableAutoSelect()
+    }
     return {
         type: HANDLE_SIGN_OUT
     }
 }
 
-export const signInUsingOAuth = googleAuth => async dispatch => {
-    log.info(`[signInUsingOAuth] googleAuth = ${googleAuth}`)
-
-    // check if not signed in
-    if (googleAuth && !googleAuth.isSignedIn.get()) {
-        log.info('[signInUsingOAuth] User has not signed in yet')
-
-        // sign in
-        googleAuth.signIn(JSON.parse(googleAuth.currentUser.get().getId())).then(async () => {
-
-                // if sign in works
-                if (googleAuth.isSignedIn.get()) {
-                    log.info('[signInUsingOAuth] User is signed in successfully')
-
-                    dispatch({
-                        type: HANDLE_GOOGLE_AUTH_SIGN_IN,
-                        payload: {
-                            firstName: googleAuth.currentUser.get().getBasicProfile().getGivenName(),
-                            oAuth: googleAuth
-                        }
-                    })
-                    history.push("/");
-
-                    // try {
-                    // let userProfile = googleAuth.currentUser.get().getBasicProfile()
-                    // if (userProfile) {
-                    //     const response = await authServiceAPI.post('/signin-using-google-auth', {
-                    //         'id': userProfile.getId(),
-                    //         'firstname': userProfile.getGivenName(),
-                    //         'lastname': userProfile.getFamilyName(),
-                    //         'email': userProfile.getEmail(),
-                    //         'username': null,
-                    //         'password': null,
-                    //     }).catch(err => {
-                    //         log.info(`[ACTION]: signUp dispatch HANDLE_SIGN_UP_ERROR err.message = ${err.message}.`)
-                    //     });
-                    //
-                    //     if(response.data === "success") {
-                    //         // here we are sure that we signed in and now dispatch.
-                    //         dispatch({
-                    //             type: HANDLE_GOOGLE_AUTH_SIGN_IN,
-                    //             payload: {
-                    //                 oAuth: googleAuth
-                    //             }
-                    //         })
-                    //         history.push("/");
-                    //     } else {
-                    //         dispatch({type: HANDLE_SIGN_IN_ERROR, payload: response.data.error});
-                    //     }
-
-                    // dispatch({
-                    //     type: HANDLE_GOOGLE_AUTH_SIGN_IN,
-                    //     payload: {
-                    //         oAuth: googleAuth
-                    //     }
-                    // })
-                    // history.push("/");
-                    // }
-                    // } catch
-                    //     (e) {
-                    //     log.info(`[signInUsingOAuth] Unable to retrieve user profile.`)
-                    //     dispatch({type: HANDLE_SIGN_IN_ERROR, payload: "Unable to retrieve user profile."});
-                    // }
-                }
-            }
-        )
-    }
-}
-
-export const signOutUsingOAuth = googleAuth => async dispatch => {
-    log.info(`[signOutUsingOAuth] googleAuth = ${googleAuth}, ` +
-        `googleAuth.isSignedIn.get() = ${googleAuth.isSignedIn.get()}`)
-
-    // if signed in then only try to sign out
-    if (googleAuth && googleAuth.isSignedIn.get()) {
-
-        log.info(`[signOutUsingOAuth] trying to signout`)
-        googleAuth.signOut().then(() => {
-            if (!googleAuth.isSignedIn.get()) {
-                log.info(`[signOutUsingOAuth] Successfully signed out`)
-                dispatch({
-                    type: HANDLE_GOOGLE_AUTH_SIGN_OUT,
-                    payload: null
-                })
-            }
-        });
+/**
+ * Signs in with the credential (ID token) from Google Identity Services. The authentication service verifies
+ * the token with Google and returns our own JWT, so the rest of the app treats it like a password sign-in.
+ */
+export const signInWithGoogle = credential => async dispatch => {
+    log.info(`[ACTION]: signInWithGoogle`)
+    try {
+        const response = await authServiceAPI.post('/signin-using-google-auth', {credential})
+        if (response.data && response.data.jwt) {
+            dispatch({type: HANDLE_SIGN_IN, payload: response.data});
+            Cookies.set(AUTH_DETAILS_COOKIE, response.data, {expires: 2});
+            history.push('/');
+        } else {
+            dispatch({type: HANDLE_SIGN_IN_ERROR, payload: (response.data && response.data.error) || "Google sign-in failed."});
+        }
+    } catch (err) {
+        dispatch({type: HANDLE_SIGN_IN_ERROR, payload: apiErrorMessage(err, "Google sign-in failed. Please try again.")});
     }
 }
 
@@ -192,65 +136,96 @@ export const signUp = formValues => async dispatch => {
     }
 }
 
-export const sendPaymentToken = (token) => async dispatch => {
-    log.info(`Token = ${JSON.stringify(token)}`)
-    if (!token || (token && !token.hasOwnProperty("id"))) {
-        dispatch({
-            type: PAYMENT_RESPONSE_ERROR,
-            payload: {errorMsg: "Unable to fetch token. Try again later"}
-        })
-    }
-
-    let url
-    if (process.env.REACT_APP_PAYMENT_SERVICE_URL) {
-        url = `${process.env.REACT_APP_PAYMENT_SERVICE_URL}/payment`
-    } else {
-        url = `http://13.126.104.188:${process.env.REACT_APP_PAYMENT_SERVICE_PORT}/payment`
-    }
-
-    let config = {
-        method: 'post',
-        url: url,
-        headers: {
-            'Content-Type': 'application/json',
-        },
-        data: JSON.stringify(token)
-    };
-
-    log.info(`URL = ${config.url}`)
-
-    axios(config)
-        .then(function (response) {
-            console.log(JSON.stringify(response.data));
-            let paymentResponse = {
-                ...response.data,
-                last4: token.card.last4, exp_year: token.card.exp_year,
-                exp_month: token.card.exp_month, brand: token.card.brand
-            }
-
-            if (paymentResponse.payment_failed) {
-                history.push(`/checkout/cancel-payment/${response.data.charge_id}`)
-            } else {
-                history.push(`/checkout/success-payment/${response.data.charge_id}`)
-                Cookies.remove(CART_TOTAL_COOKIE)
-                Cookies.remove(SHOPPERS_PRODUCT_INFO_COOKIE)
-            }
-
-            dispatch({
-                type: PAYMENT_RESPONSE,
-                payload: {...paymentResponse, error: false, errorMsg: null}
-            })
-
-        })
-        .catch(function (error) {
-            log.error(`[sendPaymentToken]: Error = ${error} `)
-            dispatch({
-                type: PAYMENT_RESPONSE_ERROR,
-                payload: {errorMsg: "Something Went Wrong"}
-            })
-        });
+/**
+ * Opens a PaymentIntent on the payment service. The server prices the cart from the catalog; the browser only
+ * says which products, how many, where to ship and which shipping option.
+ */
+export const createPaymentIntent = async ({productQty, shippingAddress, shippingOptionKey}) => {
+    const items = Object.entries(productQty).map(([id, qty]) => ({
+        productId: parseInt(id), quantity: parseInt(qty)
+    }))
+    const response = await paymentServiceAPI.post(CREATE_PAYMENT_INTENT_API, {
+        items,
+        shippingOption: shippingOptionKey,
+        shippingAddress: {
+            firstName: shippingAddress.firstName,
+            lastName: shippingAddress.lastName,
+            email: shippingAddress.email,
+            addressLine1: shippingAddress.addressLine1,
+            addressLine2: shippingAddress.addressLine2 || null,
+            city: shippingAddress.city,
+            stateCode: shippingAddress.stateCode,
+            zipCode: shippingAddress.zipCode,
+            phoneNumber: shippingAddress.phoneNumber,
+        }
+    })
+    return response.data
 }
 
+/**
+ * Charges the card with Stripe.js against an intent from createPaymentIntent, then asks the payment service to
+ * verify the result with Stripe and finalise the order.
+ * Returns true when the order is finished (paid, failed for good, or processing) and false when the customer
+ * can retry with the same intent (for example after a declined card).
+ */
+export const payForOrder = ({stripe, cardElement, intent, shippingAddress}) => async dispatch => {
+    const {error} = await stripe.confirmCardPayment(intent.clientSecret, {
+        payment_method: {
+            card: cardElement,
+            billing_details: {
+                name: `${shippingAddress.firstName} ${shippingAddress.lastName}`,
+                email: shippingAddress.email,
+                phone: shippingAddress.phoneNumber,
+                address: {
+                    line1: shippingAddress.addressLine1,
+                    line2: shippingAddress.addressLine2 || undefined,
+                    city: shippingAddress.city,
+                    state: shippingAddress.stateCode,
+                    postal_code: shippingAddress.zipCode,
+                    country: 'US',
+                }
+            }
+        }
+    })
+
+    if (error) {
+        log.info(`[payForOrder] Stripe error type = ${error.type}, message = ${error.message}`)
+        if (error.type === 'card_error') {
+            // Record the decline on the order; the customer can still retry with another card.
+            paymentServiceAPI.post(CONFIRM_PAYMENT_API, {orderId: intent.orderId, paymentIntentId: intent.paymentIntentId})
+                .catch(() => null)
+        }
+        dispatch({type: PAYMENT_RESPONSE_ERROR, payload: {errorMsg: error.message || "Your payment could not be completed."}})
+        return false
+    }
+
+    let order
+    try {
+        const response = await paymentServiceAPI.post(CONFIRM_PAYMENT_API, {
+            orderId: intent.orderId, paymentIntentId: intent.paymentIntentId
+        })
+        order = response.data
+    } catch (err) {
+        log.error(`[payForOrder] confirm failed: ${err}`)
+        dispatch({
+            type: PAYMENT_RESPONSE_ERROR,
+            payload: {errorMsg: apiErrorMessage(err, "Your card was charged but we could not confirm the order yet. "
+                    + `Please contact support with order #${intent.orderId}.`)}
+        })
+        return true
+    }
+
+    dispatch({type: PAYMENT_RESPONSE, payload: order})
+
+    if (order.paymentFailed) {
+        history.push(`/checkout/cancel-payment/${order.orderId}`)
+    } else {
+        Cookies.remove(CART_TOTAL_COOKIE)
+        Cookies.remove(SHOPPERS_PRODUCT_INFO_COOKIE)
+        history.push(`/checkout/success-payment/${order.orderId}`)
+    }
+    return true
+}
 
 export const getDataViaAPI = (type, route, query, synchronous = true) => async dispatch => {
     if (route) {
@@ -259,24 +234,16 @@ export const getDataViaAPI = (type, route, query, synchronous = true) => async d
         }
 
         log.info(`[ACTION]: invokeAndDispatchAPIData Calling API = ${route}.`)
-        let isFetchError = false
-        if (synchronous) {
-            await commonServiceAPI.get(route)
-                .then(response => processResponse(response, query, type, route))
-                .catch(err => {
-                    isFetchError = true
-                });
-        } else {
-            commonServiceAPI.get(route)
-                .then(response => processResponse(response, query, type, route, dispatch))
-                .catch(err => {
-                    isFetchError = true
-                });
-        }
-
-        if (isFetchError) {
+        const onError = () => {
             log.info(`[ACTION]: unable to fetch response for API = ${route}`)
             dispatch({type: type, payload: {isLoading: false, statusCode: INTERNAL_SERVER_ERROR_CODE}});
+        }
+        const request = commonServiceAPI.get(route)
+            .then(response => processResponse(response, query, type, route, dispatch))
+            .catch(onError);
+
+        if (synchronous) {
+            await request
         }
     }
 }

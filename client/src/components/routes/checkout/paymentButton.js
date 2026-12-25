@@ -1,89 +1,100 @@
-import React, {Component} from 'react'
-import StripeCheckout from 'react-stripe-checkout';
+import React, {useEffect, useRef, useState} from 'react'
 import {Button, Grid} from "@material-ui/core";
-import {connect} from "react-redux";
-import {sendPaymentToken} from "../../../actions"
+import {useDispatch, useSelector} from "react-redux";
+import {CardElement, useElements, useStripe} from "@stripe/react-stripe-js";
+import {apiErrorMessage, createPaymentIntent, payForOrder} from "../../../actions"
+import {PAYMENT_RESPONSE_ERROR} from "../../../actions/types";
 import log from 'loglevel';
 import AlertModal from "../../ui/alertModal";
 
-class PaymentButton extends Component {
+/**
+ * Places the order: opens a PaymentIntent on the payment service (which prices the cart itself), confirms the
+ * card with Stripe.js, then has the payment service verify the payment and store the order.
+ */
+export default function PaymentButton({disabled, loadingHandler}) {
+    const stripe = useStripe()
+    const elements = useElements()
+    const dispatch = useDispatch()
+    const addToCart = useSelector(state => state.addToCartReducer)
+    const shippingAddress = useSelector(state => state.form.shippingAddressForm ?
+        state.form.shippingAddressForm.values : null)
+    const shippingOption = useSelector(state => state.shippingOptionReducer)
+    const paymentResponse = useSelector(state => state.paymentResponseReducer)
+    const [processing, setProcessing] = useState(false)
+    const mounted = useRef(true)
 
-    _GrandTotal = 0
+    // Reused when the customer retries after a declined card, so one checkout = one order.
+    const pendingIntent = useRef(null)
 
-    getGrandTotal = () => {
-        this._GrandTotal = (this.props.cartTotal + this.props.deliveryCharges) * 100
-        return this._GrandTotal
-    }
+    useEffect(() => () => {
+        mounted.current = false
+    }, [])
 
-    onToken = (token) => {
-        log.info("[PaymentButton] onToken setting loadingHandler to true")
-        this.props.loadingHandler(true)
+    const placeOrder = async () => {
+        if (!stripe || !elements || !shippingAddress || processing) {
+            return
+        }
+        setProcessing(true)
+        loadingHandler(true)
 
-        this.props.sendPaymentToken({
-            ...token,
-            amount: this._GrandTotal,
-            currency: "USD",
-            address: this.props.shippingAddressForm.values,
-            addToCart: this.props.addToCart,
-            shippingOption: this.props.shippingOption
+        const signature = JSON.stringify({
+            items: addToCart.productQty, address: shippingAddress, option: shippingOption.key
         })
+
+        try {
+            let intent = pendingIntent.current && pendingIntent.current.signature === signature ?
+                pendingIntent.current.intent : null
+            if (!intent) {
+                intent = await createPaymentIntent({
+                    productQty: addToCart.productQty,
+                    shippingAddress,
+                    shippingOptionKey: shippingOption.key
+                })
+                pendingIntent.current = {signature, intent}
+                log.info(`[PaymentButton] created order ${intent.orderId} for $${intent.total}`)
+            }
+
+            const finished = await dispatch(payForOrder({
+                stripe, cardElement: elements.getElement(CardElement), intent, shippingAddress
+            }))
+            if (finished) {
+                pendingIntent.current = null
+            }
+        } catch (err) {
+            log.error(`[PaymentButton] ${err}`)
+            dispatch({
+                type: PAYMENT_RESPONSE_ERROR,
+                payload: {errorMsg: apiErrorMessage(err, "Unable to start the payment. Please try again.")}
+            })
+        } finally {
+            if (mounted.current) {
+                setProcessing(false)
+            }
+        }
     }
 
-    renderButton = () => {
-        log.info(`[PaymentButton] renderButton.....`)
-        return (
+    return (
+        <>
+            <AlertModal title="Payment Error"
+                        question={paymentResponse.errorMsg || "Something went wrong. Please try again later."}
+                        enable={paymentResponse.error}
+                        timestamp={paymentResponse.timestamp}
+            />
+
             <Grid container justify="center" style={{padding: "2rem 0 2rem 0"}}>
                 <Grid item lg={9}>
                     <Button variant="contained" size="medium"
-                            disabled={this.props.disabled}
+                            disabled={disabled || !stripe || processing}
+                            onClick={placeOrder}
                             style={{
                                 width: '100%', height: 50, color: 'white',
                                 fontWeight: "bold", backgroundColor: "#e01a2b",
-                                fontSize: "1rem"
+                                fontSize: "1rem", opacity: disabled || !stripe || processing ? 0.5 : 1
                             }}>
-                        PLACE ORDER
+                        {processing ? "PROCESSING..." : "PLACE ORDER"}
                     </Button>
                 </Grid>
             </Grid>
-        )
-    }
-
-    render() {
-        log.info(`[PaymentButton] Rendering PaymentButton Component...error = ${this.props.paymentResponse.error}`)
-
-        return (
-            <>
-                <AlertModal title="Payment Error"
-                            question="Something went wrong. Please try again later."
-                            enable={this.props.paymentResponse.error}
-                            timestamp={this.props.paymentResponse.timestamp}
-                />
-
-                {this.props.disabled ?
-                    this.renderButton():
-                    <StripeCheckout
-                        token={this.onToken}
-                        stripeKey={process.env.REACT_APP_STRIPE_PUBLISH_KEY}
-                        name="Shoppers Buy"
-                        amount={this.getGrandTotal()} // cents
-                        currency="USD">
-                        {this.renderButton()}
-                    </StripeCheckout>}
-            </>
-        )
-    }
+        </>
+    )
 }
-
-const mapStateToProps = (state) => {
-    return ({
-        cartTotal: state.cartTotalReducer,
-        shippingAddressForm: state.form.shippingAddressForm ?
-            state.form.shippingAddressForm : null,
-        shippingOption: state.shippingOptionReducer,
-        addToCart: state.addToCartReducer,
-        deliveryCharges: state.deliveryChargesReducer,
-        paymentResponse: state.paymentResponseReducer
-    })
-}
-
-export default connect(mapStateToProps, {sendPaymentToken})(PaymentButton)

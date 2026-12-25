@@ -14,12 +14,15 @@ import log from 'loglevel';
 import ErrorBoundary from "./ErrorBoundary";
 import ReactGA from "react-ga4";
 
-ReactGA.initialize("G-K5CM11BX8V");
-ReactGA.send("pageview");
+// Google Analytics is only enabled when a measurement id is configured.
+if (process.env.REACT_APP_GA_MEASUREMENT_ID) {
+    ReactGA.initialize(process.env.REACT_APP_GA_MEASUREMENT_ID);
+    ReactGA.send("pageview");
+}
 
 let composeEnhancers
 
-// enable logs & redux only in production.
+// enable logs & redux devtools only in development.
 if (process.env.REACT_APP_ENVIRONMENT === "dev") {
 
     // by default set the level to info

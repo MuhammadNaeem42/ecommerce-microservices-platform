@@ -1,185 +1,83 @@
-import React, {useEffect} from 'react'
+import React, {useEffect, useState} from 'react'
 import log from 'loglevel'
 import {Grid} from "@material-ui/core";
+import {useParams} from "react-router-dom";
 import {useDispatch, useSelector} from "react-redux";
+import {destroy} from "redux-form";
 import {BadRequest} from "../ui/error/badRequest";
 import {
     RESET_ADD_TO_CART, RESET_CART_TOTAL, RESET_DELIVERY_CHARGES,
     RESET_PAYMENT_RESPONSE, RESET_SHIPPING_ADDRESS, RESET_SHIPPING_OPTION, RESET_SHOPPING_BAG_PRODUCTS,
 } from "../../actions/types";
 import {DocumentTitle} from "../ui/documentTitle";
-import {GenericErrorMsg} from "../ui/error/GenericErrorMsg";
+import {OrderSummary} from "./orderSummary";
+import {getAuthToken, paymentServiceAPI} from "../../api/service_api";
+import {ORDERS_API} from "../../constants/api_routes";
+import Spinner from "../ui/spinner";
 
-const resetStates = [RESET_ADD_TO_CART, RESET_CART_TOTAL, RESET_DELIVERY_CHARGES,
-    RESET_PAYMENT_RESPONSE, RESET_SHIPPING_ADDRESS, RESET_SHIPPING_OPTION, RESET_SHOPPING_BAG_PRODUCTS]
+const checkoutResetStates = [RESET_ADD_TO_CART, RESET_CART_TOTAL, RESET_DELIVERY_CHARGES,
+    RESET_SHIPPING_ADDRESS, RESET_SHIPPING_OPTION, RESET_SHOPPING_BAG_PRODUCTS]
 
 export const SuccessPayment = () => {
+    const {id} = useParams()
     const dispatch = useDispatch()
-    const shoppingBagProducts = useSelector(state => state.shoppingBagProductReducer)
-    let cartTotal = useSelector(state => state.cartTotalReducer)
-    const shippingAddressForm = useSelector(state => state.form.shippingAddressForm ?
-        state.form.shippingAddressForm.values : null)
-    const shippingOption = useSelector(state => state.shippingOptionReducer)
-    const addToCart = useSelector(state => state.addToCartReducer)
-    const deliveryCharges = useSelector(state => state.deliveryChargesReducer)
     const paymentResponse = useSelector(state => state.paymentResponseReducer)
+    const [fetched, setFetched] = useState({loading: false, order: null, failed: false})
+
+    const order = paymentResponse.order && String(paymentResponse.order.orderId) === id ?
+        paymentResponse.order : fetched.order
 
     useEffect(() => {
+        // The order is placed: empty the bag and the checkout forms now so the navbar shows an empty bag.
+        if (paymentResponse.order && String(paymentResponse.order.orderId) === id) {
+            checkoutResetStates.forEach(type => dispatch({type}))
+            dispatch(destroy('shippingAddressForm'))
+        } else if (getAuthToken()) {
+            // Page was reloaded: signed-in users can still load their order from the server.
+            setFetched({loading: true, order: null, failed: false})
+            paymentServiceAPI.get(`${ORDERS_API}/${id}`)
+                .then(response => setFetched({loading: false, order: response.data, failed: false}))
+                .catch(() => setFetched({loading: false, order: null, failed: true}))
+        }
 
         return () => {
             log.info("[SuccessPayment] Component will unmount.")
-
-            resetStates.forEach(resetState => {
-                dispatch({
-                    type: resetState
-                })
-            })
-
+            dispatch({type: RESET_PAYMENT_RESPONSE})
         }
-
         // eslint-disable-next-line
-    }, [])
+    }, [id])
 
-    log.info(`paymentResponse = ${JSON.stringify(paymentResponse)}`)
-    if (paymentResponse.error) {
-        // if user land on this page with an payment error
-        // then we cannot proceed further...
-        return <GenericErrorMsg/>
+    if (fetched.loading) {
+        return <Spinner/>
     }
 
-    if (!shippingAddressForm) {
+    if (!order) {
         return <BadRequest/>
     }
 
-    if (!paymentResponse.hasOwnProperty("order_id")) {
-        return null
-    }
+    const processing = order.status === "PENDING_PAYMENT"
 
-    const renderShippingAddress = () => {
-        const shippingAddressAttributes = [
-            `${shippingAddressForm.firstName} ${shippingAddressForm.lastName}`,
-            shippingAddressForm.addressLine1, shippingAddressForm.addressLine2,
-            `${shippingAddressForm.city},
-            ${shippingAddressForm.stateCode} - ${shippingAddressForm.zipCode}`,
-            `Mobile - ${shippingAddressForm.phoneNumber}`,
-            `Email - ${shippingAddressForm.email}`
-        ]
-        return shippingAddressAttributes.map((value) => {
-            return (
-                <Grid key={value} item>
-                    {value}
-                </Grid>
-            )
-        })
-    }
-
-    const renderShoppingProducts = () => {
-        let products = []
-
-        if (!shoppingBagProducts.data) {
-            log.info(`[SuccessPayment] shoppingBagProducts.data is null`)
-            return null
-        }
-
-        for (const [id, qty] of Object.entries(addToCart.productQty)) {
-            let product = shoppingBagProducts.data[id]
-
-            products.push(<Grid key={id} container spacing={2} style={{paddingTop: "2rem"}}>
-                <Grid item>
-                    <img src={product.imageURL}
-                         alt={product.name} style={{height: 100, width: 80}}/>
-                </Grid>
-
-                <Grid item container xs={5} direction="column" style={{fontWeight: "bold"}}>
-                    <Grid item>
-                        {product.name}
-                    </Grid>
-                    <Grid item>
-                        {product.productBrandCategory.type}
-                    </Grid>
-                    <Grid item>
-                        {`Qty: ${qty} X ${product.price} = ${product.price * qty}`}
-                    </Grid>
-                </Grid>
-            </Grid>)
-        }
-
-        return products
-    }
-
-    log.info('[SuccessPayment] Rendering SuccessPayment Component')
     return (
-        <Grid item xs={8} container spacing={2} style={{
-            padding: "2rem", margin: "2rem", border: "1px solid black",
-            fontSize: "1.2rem"
-        }}>
-            <DocumentTitle title="Payment Success"/>
-            <Grid item xs={12}
-                  style={{border: "1px solid green", padding: "2rem", fontSize: "2rem", fontWeight: "bold"}}>
-                Payment Successful. Thank You For Shopping at Shoppers.
-            </Grid>
-            <Grid item xs={12} style={{marginTop: "2rem", fontWeight: "bold"}}>
-                {`Your order is placed successfully. Your order id is ${paymentResponse.order_id}.`}
-            </Grid>
-
-            <Grid item container spacing={2}>
-                <Grid item container justify="flex-end" xs={2}>
-                    Receipt:
+        <Grid container justify="center">
+            <Grid item xs={11} md={8} container direction="column" spacing={2} style={{
+                padding: "2rem", margin: "2rem 0", border: "1px solid black", fontSize: "1.1rem"
+            }}>
+                <DocumentTitle title={processing ? "Payment Processing" : "Payment Success"}/>
+                <Grid item style={{
+                    border: `1px solid ${processing ? "#f26a10" : "green"}`, padding: "2rem",
+                    fontSize: "1.8rem", fontWeight: "bold"
+                }}>
+                    {processing ?
+                        "Your payment is being processed. We'll email your receipt once it completes." :
+                        "Payment Successful. Thank You For Shopping at Shoppers."}
                 </Grid>
-                <Grid item container xs={8} direction="column" style={{fontWeight: "bold"}}>
-                    <a href={paymentResponse.receipt_url} target="_blank" rel="noopener noreferrer">
-                        Order-Receipt
-                    </a>
+                <Grid item style={{marginTop: "1rem", fontWeight: "bold"}}>
+                    {`Your order is placed. Your order id is ${order.orderId}. A receipt was sent to ${order.email}.`}
+                </Grid>
+                <Grid item>
+                    <OrderSummary order={order}/>
                 </Grid>
             </Grid>
-
-            <Grid item container spacing={2}>
-                <Grid item container justify="flex-end" xs={2}>
-                    Delivery Address:
-                </Grid>
-                <Grid item container xs={8} direction="column" style={{fontWeight: "bold"}}>
-                    {renderShippingAddress()}
-                </Grid>
-            </Grid>
-
-            <Grid item container spacing={2}>
-                <Grid item container justify="flex-end" xs={2}>
-                    Payment Details:
-                </Grid>
-                <Grid item container xs={8} direction="column" style={{fontWeight: "bold"}}>
-                    <Grid item>
-                        {`${paymentResponse.brand.toUpperCase()} ending in ${paymentResponse.last4}`}
-                    </Grid>
-                    <Grid item>
-                        {`Exp: ${paymentResponse.exp_month}/${paymentResponse.exp_year}`}
-                    </Grid>
-                </Grid>
-            </Grid>
-
-            <Grid item container spacing={2}>
-                <Grid item container justify="flex-end" xs={2}>
-                    Paid Amount:
-                </Grid>
-                <Grid item style={{fontWeight: "bold"}}>
-                    ${cartTotal + deliveryCharges}
-                </Grid>
-            </Grid>
-
-            <Grid item container spacing={2}>
-                <Grid item container justify="flex-end" xs={2}>
-                    Delivery Details:
-                </Grid>
-                <Grid item container xs={8} direction="column" style={{fontWeight: "bold"}}>
-                    <Grid item>
-                        {shippingOption.deliveryType}
-                    </Grid>
-                    <Grid item>
-                        {`Delivered between ${shippingOption.estimatedDate}`}
-                    </Grid>
-                </Grid>
-            </Grid>
-
-            {renderShoppingProducts()}
         </Grid>
     )
 }

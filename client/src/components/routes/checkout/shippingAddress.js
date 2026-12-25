@@ -11,6 +11,7 @@ import {ModalConfirmation} from "../../ui/modalConfirmation";
 import {SummaryCard} from "./summaryCard";
 import {checkoutFormStyles} from "../../../styles/materialUI/checkoutFormStyles";
 import {renderReduxTextField} from "../../ui/reduxTextField";
+import {RESET_SHIPPING_OPTION} from "../../../actions/types";
 
 class ShippingAddressForm extends Component {
 
@@ -28,19 +29,20 @@ class ShippingAddressForm extends Component {
     removeConfirmedHandler = () => {
         this.props.reset('shippingAddressForm')
         this.props.setShippingAddress({submitted: false})
+        this.props.resetShippingOption()
         this.setState({addressRemovalConfirmation: false})
     }
 
-    handleSubmit = () => {
+    // Only called by redux-form once validate() passes.
+    onValidSubmit = () => {
         log.info(`[ShippingAddress] values = ${JSON.stringify(this.props.shippingAddressFormStore)}`)
-        // let formValues = this.props.signUpFormStore.values
-        // let id = `${formValues.firstName}-${formValues.lastName}-${Math.floor(Date.now() / 1000)}`
-
         this.props.setShippingAddress({submitted: true})
     }
 
     editBtnHandler = () => {
         this.props.setShippingAddress({submitted: false})
+        // The order is priced for this address and option; make the customer confirm both again.
+        this.props.resetShippingOption()
     }
 
     deleteBtnHandler = () => {
@@ -100,7 +102,7 @@ class ShippingAddressForm extends Component {
             return (
                 <Grid item style={{width: "100%", height: "fit-content"}}>
                     <Grid item xs={12}>
-                        <form onSubmit={this.handleSubmit} className={classes.root}
+                        <form onSubmit={this.props.handleSubmit(this.onValidSubmit)} className={classes.root}
                               style={{width: "inherit"}}>
 
                             {renderFormTextField("First Name", "firstName")}
@@ -222,6 +224,8 @@ const reduxWrapperForm = reduxForm({
     validate,
 })(ShippingAddressForm);
 
-const connectWrapperForm = connect(mapStateToProps, {setShippingAddress})(reduxWrapperForm);
+const resetShippingOption = () => ({type: RESET_SHIPPING_OPTION})
+
+const connectWrapperForm = connect(mapStateToProps, {setShippingAddress, resetShippingOption})(reduxWrapperForm);
 
 export default withStyles(checkoutFormStyles, {withTheme: true})(connectWrapperForm);

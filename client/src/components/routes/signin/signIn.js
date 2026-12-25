@@ -6,14 +6,13 @@ import {Divider} from "semantic-ui-react";
 import {Link} from "react-router-dom";
 import {Dimmer, Loader} from 'semantic-ui-react'
 import {useDispatch, useSelector} from "react-redux";
-import GoogleAuthButton from "./GoogleAuthButton";
+import GoogleAuthButton, {isGoogleSignInConfigured} from "./GoogleAuthButton";
 import {DocumentTitle} from "../../ui/documentTitle";
 import {RESET_SIGN_IN_ERROR} from "../../../actions/types";
 
 const SignIn = () => {
     const [isLoading, setIsLoading] = useState(false);
     const {isSignedIn, timestamp} = useSelector(state => state.signInReducer)
-    const {isSignedInUsingOAuth} = useSelector(state => state.googleAuthReducer)
     const dispatch = useDispatch()
 
     const setIsLoadingState = () => {
@@ -39,8 +38,7 @@ const SignIn = () => {
         // eslint-disable-next-line
     }, [])
 
-    if ((isSignedIn !== null && isSignedIn)
-        || (isSignedInUsingOAuth !== null && isSignedInUsingOAuth)) {
+    if (isSignedIn !== null && isSignedIn) {
         log.info(`[SignIn] Already signed In...`)
         return null
     }
@@ -57,17 +55,19 @@ const SignIn = () => {
 
                 <SignInForm loadingHandler={setIsLoadingState}/>
 
-                <Grid container justify="center">
-                    <Grid item style={{width: "100%", padding: "1rem 0"}}>
-                        <Divider horizontal>Or</Divider>
+                {isGoogleSignInConfigured() ? <>
+                    <Grid container justify="center">
+                        <Grid item style={{width: "100%", padding: "1rem 0"}}>
+                            <Divider horizontal>Or</Divider>
+                        </Grid>
                     </Grid>
-                </Grid>
 
-                <Grid container justify="center">
-                    <Grid item xs={7} sm={5}>
-                        <GoogleAuthButton/>
+                    <Grid container justify="center">
+                        <Grid item>
+                            <GoogleAuthButton loadingHandler={setIsLoadingState}/>
+                        </Grid>
                     </Grid>
-                </Grid>
+                </> : null}
 
                 <Grid container justify="center">
                     <Typography style={{padding: '2rem 0', fontWeight: 'bold'}} variant="subtitle2">

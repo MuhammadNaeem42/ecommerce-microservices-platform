@@ -14,6 +14,7 @@ import ShoppingBag from "./routes/shoppingBag";
 import {SuccessPayment} from "./routes/successPayment";
 import {CancelPayment} from "./routes/cancelPayment";
 import {BadRequest} from "./ui/error/badRequest";
+import Orders from "./routes/orders";
 
 const App = () => {
     log.info(`[App]: Rendering App Component`)
@@ -38,6 +39,7 @@ const App = () => {
                 <Route path="/products" exact component={Product}/>
                 <Route path="/checkout/success-payment/:id" exact component={SuccessPayment}/>
                 <Route path="/checkout/cancel-payment/:id" exact component={CancelPayment}/>
+                <Route path="/orders" exact component={Orders}/>
                 <Route path="*" exact component={BadRequest}/>
             </Switch>}
         </Router>

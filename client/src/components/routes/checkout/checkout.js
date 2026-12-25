@@ -9,16 +9,16 @@ import MuiAccordion from '@material-ui/core/Accordion';
 import MuiAccordionSummary from '@material-ui/core/AccordionSummary';
 import MuiAccordionDetails from '@material-ui/core/AccordionDetails';
 import {connect, useDispatch, useSelector} from "react-redux";
-// import {loadStripe} from "@stripe/stripe-js/pure";
+import {loadStripe} from "@stripe/stripe-js";
+import {Elements} from "@stripe/react-stripe-js";
 import PaymentButton from "./paymentButton";
+import {CardPayment} from "./cardPayment";
 import {useAddProductsToShoppingBag} from "../../../hooks/useAddProductsToShoppingBag";
 import {getDataViaAPI} from "../../../actions";
 import {useCartTotal} from "../../../hooks/useCartTotal";
 import {DocumentTitle} from "../../ui/documentTitle";
 import {RESET_PAYMENT_RESPONSE_ERROR} from "../../../actions/types";
 import BackgroundDisabledSpinner from "../../ui/BackgroundDisabledSpinner";
-// import {Elements, ElementsConsumer} from "@stripe/react-stripe-js";
-// import Payment from "./payment"
 
 const checkoutBgColor = "#80808033"
 
@@ -76,8 +76,11 @@ const useGridStyles = makeStyles((theme) => ({
 
 const shippingAddressPanel = 'shipAddrPanel'
 const shippingOptionPanel = 'shipOptPanel'
-// const paymentPanel = "paymentPanel"
-// const stripePromise = loadStripe(process.env.REACT_APP_STRIPE_PUBLISH_KEY)
+const paymentPanel = "paymentPanel"
+
+// Load Stripe.js once, outside the component, so it is not re-created on every render.
+const stripePublishKey = process.env.REACT_APP_STRIPE_PUBLISH_KEY
+const stripePromise = stripePublishKey ? loadStripe(stripePublishKey) : null
 
 function Checkout(props) {
     const shippingAddress = useSelector(state => state.shippingAddressReducer)
@@ -86,6 +89,11 @@ function Checkout(props) {
     const classes = useGridStyles();
     const dispatch = useDispatch()
     const [isLoading, setIsLoading] = useState(false);
+    const [cardState, setCardState] = useState({complete: false, error: null});
+
+    const cardChangeHandler = event => {
+        setCardState({complete: event.complete, error: event.error ? event.error.message : null})
+    }
 
     const setIsLoadingState = () => {
         setIsLoading(true);
@@ -125,9 +133,13 @@ function Checkout(props) {
         )
     }
 
+    const canPlaceOrder = Boolean(stripePromise) && shippingAddress.submitted && shippingOption.submitted
+        && cardState.complete
+
     log.info(`[Checkout] Rendering Checkout Component. isLoading = ${isLoading}`)
 
     return (
+        <Elements stripe={stripePromise}>
         <Grid container justify={"center"} classes={{root: classes.root}}>
             {isLoading ? <BackgroundDisabledSpinner/> : null}
 
@@ -155,21 +167,19 @@ function Checkout(props) {
                     </AccordionDetails>
                 </Accordion>
 
-                {/*<Accordion square expanded={true}>*/}
-                {/*    <AccordionSummary aria-controls={`${paymentPanel}-content`}*/}
-                {/*                      id={`${paymentPanel}-header`}>*/}
-                {/*        {renderTitle("Payment")}*/}
-                {/*    </AccordionSummary>*/}
-                {/*    <AccordionDetails>*/}
-                {/*        <Elements stripe={stripePromise}>*/}
-                {/*            <ElementsConsumer>*/}
-                {/*                {({elements, stripe}) => (*/}
-                {/*                    <Payment elements={elements} stripe={stripe} />*/}
-                {/*                )}*/}
-                {/*            </ElementsConsumer>*/}
-                {/*        </Elements>*/}
-                {/*    </AccordionDetails>*/}
-                {/*</Accordion>*/}
+                <Accordion square expanded={shippingOption.submitted}>
+                    <AccordionSummary aria-controls={`${paymentPanel}-content`}
+                                      id={`${paymentPanel}-header`}>
+                        {renderTitle("Payment")}
+                    </AccordionSummary>
+                    <AccordionDetails>
+                        {stripePromise ?
+                            <CardPayment onChange={cardChangeHandler} error={cardState.error}/> :
+                            <Grid style={{padding: "1.5rem 2rem", color: "#e01a2b"}}>
+                                Payments are not configured: set REACT_APP_STRIPE_PUBLISH_KEY.
+                            </Grid>}
+                    </AccordionDetails>
+                </Accordion>
 
             </Grid>
 
@@ -181,7 +191,7 @@ function Checkout(props) {
                 <Grid item sm={11} md={4} style={{height: 300, marginTop: "1rem"}}>
                     <Paper square style={{width: "inherit"}}>
                         <PriceDetails buttonName="PLACE ORDER"/>
-                        <PaymentButton disabled={!shippingOption.submitted} loadingHandler={setIsLoadingState}/>
+                        <PaymentButton disabled={!canPlaceOrder} loadingHandler={setIsLoadingState}/>
                     </Paper>
                 </Grid>
             </Hidden>
@@ -191,12 +201,13 @@ function Checkout(props) {
                       style={{height: "fit-content", marginTop: "1rem", position: "sticky", top: 80}}>
                     <Paper square style={{width: "inherit"}}>
                         <PriceDetails buttonName="PLACE ORDER"/>
-                        <PaymentButton disabled={!shippingOption.submitted} loadingHandler={setIsLoadingState}/>
+                        <PaymentButton disabled={!canPlaceOrder} loadingHandler={setIsLoadingState}/>
                     </Paper>
                 </Grid>
             </Hidden>
 
         </Grid>
+        </Elements>
     )
 }
 
