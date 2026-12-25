@@ -1,35 +1,50 @@
 # E-commerce Microservices Platform
 
-An online clothing store built as Spring Boot microservices with a React front end. Customers browse and
-search a catalog of about 1,100 products, filter and sort them, keep a shopping bag, sign in with a password
-or with Google, and pay by card through Stripe. Every order is priced on the server and stored with its
-Stripe payment details.
+An online clothing store built as Spring Boot microservices with a React front end and a full admin panel.
+The store starts empty: admins create departments, categories, brands and products (with uploaded photos),
+set prices and stock, and arrange the home page. Customers browse, filter and search the catalog, keep a
+bag, sign in with a password or with Google, and pay by card through Stripe. Admins ship, refund and cancel
+orders, manage user accounts and follow sales on a dashboard.
+
+Nothing is faked: there is no sample catalog, and every price is read from the catalog on the server
+when an order is placed.
+
+## Stack
+
+- **Backend:** Java 25, Spring Boot 4.2, Spring Security 7, Spring Data JPA, MySQL 8.4, Redis 8 (catalog cache),
+  MongoDB 8 (seller service), Stripe Java SDK, JJWT
+- **Frontend:** React 19, Vite 8, MUI 9 with MUI X Charts, Redux Toolkit (RTK Query), React Router 8,
+  React Hook Form, Stripe Elements
+- **Runtime:** Docker Compose, with nginx serving the app and routing `/api/*` to the services
 
 ## Architecture
 
-| Service | Port | Storage | What it does |
+| Service | Port (internal) | Storage | What it does |
 |---|---|---|---|
-| `client` (React) | 3000 | – | Store front: home page, catalog, filters, search, bag, checkout, order history |
-| `authentication-service` | 7000 | MySQL | Sign-up, password sign-in (BCrypt), Google sign-in, issues JWTs |
-| `common-data-service` | 9000 | MySQL, Redis | Product catalog, categories, filters, home page data; seeds the catalog on first start |
-| `search-suggestion-service` | 10000 | in memory | Type-ahead search suggestions built from the catalog |
-| `payment-service` | 9050 | MySQL | Prices the cart, creates Stripe PaymentIntents, verifies payments, stores orders, order history |
-| `seller-account-service` | 7500 | MySQL, MongoDB | Seller accounts, seller reviews and ratings, buyer-seller messages, notifications |
+| `web` (React + nginx) | 80, published as `WEB_PORT` (3000) | – | Storefront and admin panel; proxies `/api/<service>/` to the services below |
+| `authentication-service` | 7000 | MySQL | Sign-up, password sign-in (BCrypt), Google sign-in, JWTs, admin user management |
+| `common-data-service` | 9000 | MySQL, Redis, disk volume | Catalog, filters, home page, banners, image uploads, stock reservations |
+| `payment-service` | 9050 | MySQL | Checkout with Stripe, orders, fulfilment, refunds, cancellations, sales stats |
+| `search-suggestion-service` | 10000 | in memory | Type-ahead suggestions, rebuilt from the catalog every minute |
+| `seller-account-service` | 7500 | MySQL, MongoDB | Seller accounts, reviews, buyer–seller messages, notifications (API only) |
 
-The services share one JWT signing secret: the authentication service issues the token, and the payment and
-seller services verify it to know who the user is.
+Only the `web` container is published. The browser talks to one origin, and nginx forwards
+`/api/auth/`, `/api/catalog/`, `/api/payment/`, `/api/search/` and `/api/seller/` to the matching service.
+The services share one JWT signing secret: the authentication service issues tokens, and the other services
+verify them. Service-to-service calls (payment → catalog stock) use `INTERNAL_API_KEY`, and nginx blocks
+`/internal/` paths from outside.
 
-### Checkout flow
+### Checkout and stock
 
-1. The browser sends the cart (product ids and quantities), the shipping address and the shipping option to
-   `POST /payment/intent`. It never sends a price.
-2. The payment service reads each product's price from the catalog, adds the shipping charge, stores a
-   `PENDING_PAYMENT` order and creates a Stripe PaymentIntent for that total.
-3. Stripe.js (Stripe Elements) confirms the card directly with Stripe; card numbers never reach our servers.
-4. The browser calls `POST /payment/confirm`. The payment service retrieves the PaymentIntent from Stripe and
-   marks the order `PAID` only if Stripe reports it succeeded for exactly the order total.
-5. Optionally, Stripe webhooks (`POST /payment/webhook`, signature-verified) update orders whose outcome
-   arrives later.
+1. The browser sends the bag (product ids and quantities), the delivery address and the delivery option. It
+   never sends a price.
+2. The payment service reads prices and stock from the catalog, stores a pending order and creates a Stripe
+   PaymentIntent for the server-computed total.
+3. Stripe Elements confirms the card with Stripe; card numbers never reach these servers.
+4. The payment service checks the PaymentIntent with Stripe, marks the order paid and reserves the stock in
+   the catalog (idempotent, retried every minute if the catalog is down). If an item sold out in the meantime,
+   the order is cancelled and refunded automatically.
+5. Stripe webhooks keep orders in step with Stripe, including refunds made in the Stripe dashboard.
 
 ## Running it
 
@@ -42,45 +57,93 @@ cp .env.example .env     # then fill in the values (see below)
 ./start-all.sh           # builds and starts everything
 ```
 
-Open http://localhost:3000. Stop with `./stop-all.sh` (database volumes are kept; `./stop-all.sh -v` deletes them).
+Open http://localhost:3000. Stop with `./stop-all.sh`. Databases and uploaded images are kept in volumes;
+`./stop-all.sh -v` deletes them.
+
+### Becoming an admin
+
+Put your email in `ADMIN_EMAILS` before starting, then create an account with that email (or sign in with
+Google). You are an admin from your first sign-in; the account menu shows **Admin panel**. From there you
+can make other users admins. The dashboard lists what is left to set up before the store can sell.
 
 ### Configuration (`.env`)
 
-| Variable | Where to get it |
+| Variable | What it is |
 |---|---|
-| `JWT_SECRET` | Any random string of 32+ characters, e.g. `openssl rand -base64 48` |
-| `STRIPE_SECRET_KEY`, `REACT_APP_STRIPE_PUBLISH_KEY` | [Stripe dashboard → Developers → API keys](https://dashboard.stripe.com/test/apikeys) (use test mode) |
-| `STRIPE_WEBHOOK_SECRET` (optional) | Signing secret of a webhook endpoint, or the value printed by `stripe listen --forward-to localhost:9050/payment/webhook` |
-| `GOOGLE_AUTH_CLIENT_ID` (optional) | [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials): OAuth client ID of type *Web application*, with `http://localhost:3000` as an authorized JavaScript origin. Without it the Google button is hidden. |
-| `INTERNAL_API_KEY` | Any random string; lets services post seller notifications |
+| `STORE_NAME` | Shown in the header, the browser tab and on Stripe receipts |
+| `WEB_PORT`, `PUBLIC_URL` | Port to serve on and the address people open |
+| `ADMIN_EMAILS` | Comma-separated emails that get admin rights |
+| `MYSQL_*`, `REDIS_PASSWORD` | Database credentials, used only inside the compose network |
+| `JWT_SECRET` | Random string of 32+ characters: `openssl rand -base64 48` |
+| `JWT_EXPIRATION_HOURS` | How long a sign-in lasts (default 24) |
+| `INTERNAL_API_KEY` | Random string for service-to-service calls: `openssl rand -hex 24` |
+| `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` | [Stripe dashboard → Developers → API keys](https://dashboard.stripe.com/test/apikeys). Leave empty to run without checkout. |
+| `STRIPE_WEBHOOK_SECRET` (optional) | Signing secret of a webhook endpoint at `<PUBLIC_URL>/api/payment/payment/webhook`, or the value printed by `stripe listen --forward-to localhost:3000/api/payment/payment/webhook` |
+| `GOOGLE_AUTH_CLIENT_ID` (optional) | [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials): OAuth client ID of type *Web application* with `PUBLIC_URL` as an authorized JavaScript origin. Without it the Google button is hidden. |
 
 In Stripe test mode, pay with card `4242 4242 4242 4242`, any future expiry date and any CVC. Card
-`4000 0000 0000 0002` is always declined, which shows the failed-payment path.
+`4000 0000 0000 0002` is always declined.
+
+Good to know:
+
+- Base images use version lines (`eclipse-temurin:25-jre`, `node:26-alpine`, `mysql:8.4`, `nginx:stable-alpine`),
+  so rebuilding with `docker compose build --pull` picks up their security patches. Dependabot opens weekly
+  pull requests for library and image updates.
+
+- Disabling a user or removing their admin role applies to the authentication service immediately. The other
+  services trust the user's token until it expires (`JWT_EXPIRATION_HOURS`).
+- Product images are stored in the `catalog-uploads` volume and served by the catalog service. Back it up
+  together with the MySQL volume.
+
+### Developing without Docker for the front end
+
+Run the services (for example with `docker compose up` and publishing the ports you need, or `./mvnw
+spring-boot:run` in each service), then:
+
+```bash
+cd client
+cp .env.example .env.local   # service host and ports, if not the defaults
+npm install
+npm run dev                  # http://localhost:3000, proxies /api/* like nginx does
+```
 
 ## Tests
 
-Each service has tests that run against an in-memory H2 database, so no other containers are needed:
+Each service has tests that run against an in-memory H2 database with Stripe mocked, so nothing else needs to
+be running:
 
 ```bash
 cd server/payment-service && ./mvnw verify
+cd client && npm test && npm run lint
 ```
 
-They cover, among other things: server-side pricing and rejection of mismatched Stripe amounts, declined
-cards followed by a successful retry, order ownership, BCrypt and the upgrade of legacy MD5 password hashes,
-Google ID-token sign-in, idempotent catalog seeding, and seller ownership rules.
+They cover, among other things: server-side pricing, declined cards followed by a retry, automatic refunds
+when stock runs out after payment, partial and full refunds, idempotent stock reservation and release, admin
+access rules, image upload validation, BCrypt with the upgrade of legacy MD5 hashes, Google sign-in, the
+bag's stock and price syncing, and safe redirects after sign-in.
 
 ## API overview
 
-- **Auth** `POST /signup`, `POST /authenticate` (HTTP Basic → JWT), `POST /signin-using-google-auth`
-- **Catalog** `GET /home`, `GET /tabs`, `GET /products?q=...`, `GET /products?product_id=1,2`, `GET /filter?q=...`
-- **Search** `GET /search-suggestion?q=...`, `GET /default-search-suggestion`
-- **Payment** `POST /payment/intent`, `POST /payment/confirm`, `POST /payment/webhook`, `GET /orders`, `GET /orders/{id}`
-- **Seller** `POST /sellers`, `GET /sellers/me`, `GET|PUT /sellers/{id}`, `GET|POST /sellers/{id}/reviews`,
-  `GET|POST /sellers/{id}/messages`, `GET /sellers/{id}/notifications`, `POST /sellers/{id}/notifications` (internal key)
+Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
+
+- **Auth** `GET /api/auth/auth/config`, `POST /api/auth/auth/signup`, `POST /api/auth/auth/login`,
+  `POST /api/auth/auth/google`, `GET /api/auth/auth/me`; admin: `GET /api/auth/admin/users`,
+  `GET /api/auth/admin/users/stats`, `PATCH /api/auth/admin/users/{id}`
+- **Catalog** `GET /api/catalog/home`, `/navigation`, `/products`, `/products/{id}`, `/products/lookup?ids=`,
+  `/filters`, `/search-terms`; admin: CRUD on `/admin/departments|categories|brands|products|banners`,
+  `GET /admin/inventory`, `POST /admin/uploads`
+- **Search** `GET /api/search/suggestions?q=`
+- **Payment** `GET /api/payment/payment/config`, `POST /api/payment/payment/intent`,
+  `POST /api/payment/payment/confirm`, `POST /api/payment/payment/webhook`, `GET /api/payment/orders`,
+  `GET /api/payment/orders/{id}`; admin: `GET /api/payment/admin/orders`, `GET /admin/orders/{id}`,
+  `PATCH /admin/orders/{id}/fulfillment`, `POST /admin/orders/{id}/refunds`, `POST /admin/orders/{id}/cancel`,
+  `GET /admin/stats`
+- **Seller** `POST /api/seller/sellers`, `GET /sellers/me`, `GET|PUT /sellers/{id}`, `GET|POST /sellers/{id}/reviews`,
+  `GET|POST /sellers/{id}/messages`, `GET /sellers/{id}/notifications`, `POST /sellers/{id}/notifications`
+  (internal key)
 
 ## Credits
 
 This project started from Ujjaval Desai's open-source
 [spring-boot-react-ecommerce-app](https://github.com/ujjavaldesai07/spring-boot-react-ecommerce-app),
-which provided the original catalog, search and storefront code. Product images in the seed data are hosted
-on Cloudinary by that project.
+which provided the original catalog, search and storefront code.

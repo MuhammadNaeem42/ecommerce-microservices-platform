@@ -6,12 +6,19 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Use example environment
         run: cp .env.example .env
       - name: Build all images
+        # Throwaway values: compose refuses to start without these secrets, and building needs none of them.
+        env:
+          JWT_SECRET: ci-build-only-not-a-real-secret-0123456789
+          INTERNAL_API_KEY: ci-build-only
         run: docker compose build
