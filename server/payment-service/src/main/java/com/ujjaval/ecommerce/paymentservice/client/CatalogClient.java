@@ -1,0 +1,99 @@
+package com.ujjaval.ecommerce.paymentservice.client;
+
+import com.ujjaval.ecommerce.paymentservice.exception.ApiException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/** Talks to common-data-service: authoritative prices and stock. */
+@Component
+public class CatalogClient {
+
+    private static final Logger log = LoggerFactory.getLogger(CatalogClient.class);
+
+    public record CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
+                                 boolean active) {
+    }
+
+    public record StockLine(Long productId, int quantity) {
+    }
+
+    public enum ReserveOutcome { RESERVED, SHORTAGE, UNAVAILABLE }
+
+    private final RestClient rest;
+    private final String internalKey;
+
+    public CatalogClient(RestClient.Builder builder, @Value("${catalog.base-url}") String baseUrl,
+                         @Value("${security.internal-api-key:}") String internalKey) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(5));
+        factory.setReadTimeout(Duration.ofSeconds(10));
+        this.rest = builder.baseUrl(baseUrl.replaceAll("/+$", "")).requestFactory(factory).build();
+        this.internalKey = internalKey == null ? "" : internalKey.trim();
+        if (this.internalKey.isEmpty()) {
+            log.warn("INTERNAL_API_KEY is not set: paid orders cannot take stock from the catalog.");
+        }
+    }
+
+    /** Products keyed by id; ids unknown to the catalog are absent. */
+    public Map<Long, CatalogProduct> lookup(Collection<Long> ids) {
+        String idList = ids.stream().map(String::valueOf).collect(Collectors.joining(","));
+        try {
+            List<CatalogProduct> body = rest.get().uri("/products/lookup?ids={ids}", idList).retrieve()
+                    .body(new ParameterizedTypeReference<List<CatalogProduct>>() {
+                    });
+            Map<Long, CatalogProduct> result = new HashMap<>();
+            if (body != null) {
+                body.forEach(p -> result.put(p.id(), p));
+            }
+            return result;
+        } catch (RestClientException e) {
+            throw new ApiException(HttpStatus.BAD_GATEWAY, "The product catalog is unavailable, try again shortly.");
+        }
+    }
+
+    /** Takes stock for a paid order (idempotent per order reference). */
+    public ReserveOutcome reserve(String orderRef, List<StockLine> lines) {
+        if (internalKey.isEmpty()) {
+            return ReserveOutcome.UNAVAILABLE;
+        }
+        try {
+            rest.post().uri("/internal/stock/reserve").header("X-Internal-Api-Key", internalKey)
+                    .body(Map.of("orderRef", orderRef, "items", lines)).retrieve().toBodilessEntity();
+            return ReserveOutcome.RESERVED;
+        } catch (HttpClientErrorException.Conflict e) {
+            log.warn("Stock shortage for {}: {}", orderRef, e.getResponseBodyAsString());
+            return ReserveOutcome.SHORTAGE;
+        } catch (RestClientException e) {
+            log.warn("Could not reserve stock for {} (will retry): {}", orderRef, e.getMessage());
+            return ReserveOutcome.UNAVAILABLE;
+        }
+    }
+
+    /** Returns the order's stock (idempotent). Returns false if the catalog could not be reached. */
+    public boolean release(String orderRef) {
+        if (internalKey.isEmpty()) {
+            return false;
+        }
+        try {
+            rest.post().uri("/internal/stock/release").header("X-Internal-Api-Key", internalKey)
+                    .body(Map.of("orderRef", orderRef)).retrieve().toBodilessEntity();
+            return true;
+        } catch (RestClientException e) {
+            log.warn("Could not release stock for {}: {}", orderRef, e.getMessage());
+            return false;
+        }
+    }
+}

@@ -1,6 +1,5 @@
 package com.ujjaval.ecommerce.authenticationservice.config;
 
-import com.ujjaval.ecommerce.authenticationservice.util.Md5Util;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -9,6 +8,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.regex.Pattern;
 
 @Configuration
@@ -46,7 +46,9 @@ public class PasswordConfig {
             }
             if (MD5_HEX.matcher(encodedPassword).matches()) {
                 try {
-                    String md5 = Md5Util.getInstance().getMd5Hash(rawPassword.toString());
+                    byte[] digest = MessageDigest.getInstance("MD5")
+                            .digest(rawPassword.toString().getBytes(StandardCharsets.UTF_8));
+                    String md5 = HexFormat.of().formatHex(digest);
                     return MessageDigest.isEqual(md5.getBytes(StandardCharsets.US_ASCII),
                             encodedPassword.getBytes(StandardCharsets.US_ASCII));
                 } catch (NoSuchAlgorithmException e) {

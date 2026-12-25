@@ -1,21 +1,18 @@
 package com.ujjaval.ecommerce.paymentservice.entity;
 
-import lombok.Getter;
-import lombok.NoArgsConstructor;
-import lombok.Setter;
+import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
-import javax.persistence.*;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
-@Getter
-@Setter
-@NoArgsConstructor
 @Entity
 @Table(name = "customer_order", indexes = {
-        @Index(columnList = "paymentIntentId", unique = true),
-        @Index(columnList = "username")
+        @Index(name = "idx_order_payment_intent", columnList = "paymentIntentId", unique = true),
+        @Index(name = "idx_order_username", columnList = "username, createdAt"),
+        @Index(name = "idx_order_paid_at", columnList = "paidAt")
 })
 public class CustomerOrder {
 
@@ -23,78 +20,203 @@ public class CustomerOrder {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 32)
-    private OrderStatus status;
+    @Version
+    private long version;
 
-    /** Username from the authentication-service JWT; null for guest checkout. */
+    // Statuses are stored as VARCHAR, not a native MySQL ENUM, so new values (CASH_DUE) can be added later;
+    // Hibernate's schema update converts columns created as ENUM by older versions.
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(name = "status", nullable = false, length = 30)
+    private PaymentStatus paymentStatus;
+
+    /** Null on orders placed before cash on delivery existed; those were all card orders. */
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 30)
+    private PaymentMethod paymentMethod;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 30)
+    private FulfillmentStatus fulfillmentStatus;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 30)
+    private StockStatus stockStatus;
+
+    /** Signed-in customer, or null for a guest checkout. */
+    @Column(length = 100)
     private String username;
 
     @Column(nullable = false)
     private String customerEmail;
 
-    // Shipping address
     private String firstName;
     private String lastName;
     private String addressLine1;
     private String addressLine2;
     private String city;
+    @Column(length = 2)
     private String stateCode;
+    @Column(length = 10)
     private String zipCode;
+    @Column(length = 20)
     private String phoneNumber;
 
-    @Column(nullable = false, length = 32)
+    @Column(length = 20)
     private String shippingOption;
-
     private String deliveryType;
 
-    /** All amounts are stored in the smallest currency unit (cents). */
     private long subtotalCents;
     private long deliveryChargeCents;
+    /** Cash on delivery handling fee; null on older orders. */
+    private Long paymentFeeCents;
     private long totalCents;
-
-    @Column(nullable = false, length = 3)
+    /** Sum of successful and pending refunds; Stripe webhooks keep it in step with the dashboard. */
+    private long refundedCents;
+    @Column(length = 3)
     private String currency;
 
-    @Column(length = 64)
+    @Column(length = 100)
     private String paymentIntentId;
     private String chargeId;
     private String balanceTransactionId;
-    @Column(length = 512)
+    @Column(length = 1000)
     private String receiptUrl;
     private String cardBrand;
+    @Column(length = 4)
     private String cardLast4;
     private Long cardExpMonth;
     private Long cardExpYear;
-    @Column(length = 512)
+    @Column(length = 500)
     private String failureReason;
 
-    /** Optimistic lock: the browser's confirm call and a Stripe webhook may update the same order. */
-    @Version
-    private Long version;
+    private String carrier;
+    private String trackingNumber;
+    @Column(length = 500)
+    private String cancelReason;
 
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
-    @OrderBy("id ASC")
+    @OrderBy("id")
     private List<OrderItem> items = new ArrayList<>();
 
-    @Column(nullable = false)
     private Instant createdAt;
     private Instant updatedAt;
     private Instant paidAt;
-
-    public void addItem(OrderItem item) {
-        item.setOrder(this);
-        items.add(item);
-    }
+    private Instant shippedAt;
+    private Instant deliveredAt;
+    private Instant cancelledAt;
 
     @PrePersist
     void onCreate() {
-        createdAt = Instant.now();
-        updatedAt = createdAt;
+        createdAt = updatedAt = Instant.now();
+        if (fulfillmentStatus == null) {
+            fulfillmentStatus = FulfillmentStatus.UNFULFILLED;
+        }
+        if (stockStatus == null) {
+            stockStatus = StockStatus.NOT_RESERVED;
+        }
     }
 
     @PreUpdate
     void onUpdate() {
         updatedAt = Instant.now();
     }
+
+    public void addItem(OrderItem item) {
+        item.setOrder(this);
+        items.add(item);
+    }
+
+    public long refundableCents() {
+        return Math.max(0, totalCents - refundedCents);
+    }
+
+    public String stockReference() {
+        return "order-" + id;
+    }
+
+    public Long getId() { return id; }
+    public PaymentStatus getPaymentStatus() { return paymentStatus; }
+    public void setPaymentStatus(PaymentStatus paymentStatus) { this.paymentStatus = paymentStatus; }
+    public PaymentMethod getPaymentMethod() { return paymentMethod == null ? PaymentMethod.CARD : paymentMethod; }
+    public void setPaymentMethod(PaymentMethod paymentMethod) { this.paymentMethod = paymentMethod; }
+    public boolean isCashOnDelivery() { return getPaymentMethod() == PaymentMethod.CASH_ON_DELIVERY; }
+    public FulfillmentStatus getFulfillmentStatus() { return fulfillmentStatus == null ? FulfillmentStatus.UNFULFILLED : fulfillmentStatus; }
+    public void setFulfillmentStatus(FulfillmentStatus fulfillmentStatus) { this.fulfillmentStatus = fulfillmentStatus; }
+    public StockStatus getStockStatus() { return stockStatus == null ? StockStatus.NOT_RESERVED : stockStatus; }
+    public void setStockStatus(StockStatus stockStatus) { this.stockStatus = stockStatus; }
+    public String getUsername() { return username; }
+    public void setUsername(String username) { this.username = username; }
+    public String getCustomerEmail() { return customerEmail; }
+    public void setCustomerEmail(String customerEmail) { this.customerEmail = customerEmail; }
+    public String getFirstName() { return firstName; }
+    public void setFirstName(String firstName) { this.firstName = firstName; }
+    public String getLastName() { return lastName; }
+    public void setLastName(String lastName) { this.lastName = lastName; }
+    public String getAddressLine1() { return addressLine1; }
+    public void setAddressLine1(String addressLine1) { this.addressLine1 = addressLine1; }
+    public String getAddressLine2() { return addressLine2; }
+    public void setAddressLine2(String addressLine2) { this.addressLine2 = addressLine2; }
+    public String getCity() { return city; }
+    public void setCity(String city) { this.city = city; }
+    public String getStateCode() { return stateCode; }
+    public void setStateCode(String stateCode) { this.stateCode = stateCode; }
+    public String getZipCode() { return zipCode; }
+    public void setZipCode(String zipCode) { this.zipCode = zipCode; }
+    public String getPhoneNumber() { return phoneNumber; }
+    public void setPhoneNumber(String phoneNumber) { this.phoneNumber = phoneNumber; }
+    public String getShippingOption() { return shippingOption; }
+    public void setShippingOption(String shippingOption) { this.shippingOption = shippingOption; }
+    public String getDeliveryType() { return deliveryType; }
+    public void setDeliveryType(String deliveryType) { this.deliveryType = deliveryType; }
+    public long getSubtotalCents() { return subtotalCents; }
+    public void setSubtotalCents(long subtotalCents) { this.subtotalCents = subtotalCents; }
+    public long getDeliveryChargeCents() { return deliveryChargeCents; }
+    public void setDeliveryChargeCents(long deliveryChargeCents) { this.deliveryChargeCents = deliveryChargeCents; }
+    public long getPaymentFeeCents() { return paymentFeeCents == null ? 0 : paymentFeeCents; }
+    public void setPaymentFeeCents(long paymentFeeCents) { this.paymentFeeCents = paymentFeeCents; }
+    public long getTotalCents() { return totalCents; }
+    public void setTotalCents(long totalCents) { this.totalCents = totalCents; }
+    public long getRefundedCents() { return refundedCents; }
+    public void setRefundedCents(long refundedCents) { this.refundedCents = refundedCents; }
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
+    public String getPaymentIntentId() { return paymentIntentId; }
+    public void setPaymentIntentId(String paymentIntentId) { this.paymentIntentId = paymentIntentId; }
+    public String getChargeId() { return chargeId; }
+    public void setChargeId(String chargeId) { this.chargeId = chargeId; }
+    public String getBalanceTransactionId() { return balanceTransactionId; }
+    public void setBalanceTransactionId(String balanceTransactionId) { this.balanceTransactionId = balanceTransactionId; }
+    public String getReceiptUrl() { return receiptUrl; }
+    public void setReceiptUrl(String receiptUrl) { this.receiptUrl = receiptUrl; }
+    public String getCardBrand() { return cardBrand; }
+    public void setCardBrand(String cardBrand) { this.cardBrand = cardBrand; }
+    public String getCardLast4() { return cardLast4; }
+    public void setCardLast4(String cardLast4) { this.cardLast4 = cardLast4; }
+    public Long getCardExpMonth() { return cardExpMonth; }
+    public void setCardExpMonth(Long cardExpMonth) { this.cardExpMonth = cardExpMonth; }
+    public Long getCardExpYear() { return cardExpYear; }
+    public void setCardExpYear(Long cardExpYear) { this.cardExpYear = cardExpYear; }
+    public String getFailureReason() { return failureReason; }
+    public void setFailureReason(String failureReason) { this.failureReason = failureReason; }
+    public String getCarrier() { return carrier; }
+    public void setCarrier(String carrier) { this.carrier = carrier; }
+    public String getTrackingNumber() { return trackingNumber; }
+    public void setTrackingNumber(String trackingNumber) { this.trackingNumber = trackingNumber; }
+    public String getCancelReason() { return cancelReason; }
+    public void setCancelReason(String cancelReason) { this.cancelReason = cancelReason; }
+    public List<OrderItem> getItems() { return items; }
+    public Instant getCreatedAt() { return createdAt; }
+    public Instant getUpdatedAt() { return updatedAt; }
+    public Instant getPaidAt() { return paidAt; }
+    public void setPaidAt(Instant paidAt) { this.paidAt = paidAt; }
+    public Instant getShippedAt() { return shippedAt; }
+    public void setShippedAt(Instant shippedAt) { this.shippedAt = shippedAt; }
+    public Instant getDeliveredAt() { return deliveredAt; }
+    public void setDeliveredAt(Instant deliveredAt) { this.deliveredAt = deliveredAt; }
+    public Instant getCancelledAt() { return cancelledAt; }
+    public void setCancelledAt(Instant cancelledAt) { this.cancelledAt = cancelledAt; }
 }

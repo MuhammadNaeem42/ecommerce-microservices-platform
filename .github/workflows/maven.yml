@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ "main" ]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,14 +25,14 @@ jobs:
       run:
         working-directory: server/${{ matrix.service }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up JDK 11
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - name: Set up JDK 25
+        uses: actions/setup-java@v5
         with:
-          java-version: '11'
+          java-version: '25'
           distribution: 'temurin'
           cache: maven
           cache-dependency-path: server/${{ matrix.service }}/pom.xml
-      # Tests use an in-memory H2 database, so no MySQL/Redis/Mongo is needed here.
+      # Tests use an in-memory H2 database and mocks, so no MySQL, Redis, MongoDB or Stripe is needed.
       - name: Build and test
-        run: mvn -B verify
+        run: ./mvnw -B verify

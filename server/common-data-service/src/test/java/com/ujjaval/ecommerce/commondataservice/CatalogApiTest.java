@@ -1,84 +1,311 @@
 package com.ujjaval.ecommerce.commondataservice;
 
+import com.jayway.jsonpath.JsonPath;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Date;
+import java.util.List;
 
 import static org.hamcrest.Matchers.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-/** Exercises every catalog query against the seeded data (counts come from seed_data/web-data.txt). */
 @SpringBootTest
 @AutoConfigureMockMvc
 class CatalogApiTest {
 
+    private static final String SECRET = "unit-test-secret-unit-test-secret";
+
     @Autowired
     private MockMvc mvc;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    private final String admin = token("boss", "ADMIN");
+    private final String user = token("jane", "USER");
+
+    @BeforeEach
+    void clean() {
+        for (String table : List.of("catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
+                "catalog_product", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
+            jdbc.execute("delete from " + table);
+        }
+    }
+
+    private static String token(String username, String role) {
+        return token(username, role, SECRET);
+    }
+
+    private static String token(String username, String role, String secret) {
+        return Jwts.builder().subject(username).claim("roles", List.of(role))
+                .expiration(new Date(System.currentTimeMillis() + 60_000))
+                .signWith(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8))).compact();
+    }
+
+    private ResultActions as(String token, AbstractMockHttpServletRequestBuilder<?> request) throws Exception {
+        return mvc.perform(request.header("Authorization", "Bearer " + token));
+    }
+
+    private long create(String path, String json) throws Exception {
+        String body = as(admin, post(path).contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    private long taxonomy(String kind, String name, boolean featured) throws Exception {
+        return create("/admin/" + kind, """
+                {"name":"%s","imageUrl":"https://cdn.example.com/%s.jpg","featured":%s,"position":0}
+                """.formatted(name, name.toLowerCase().replace(' ', '-'), featured));
+    }
+
+    private long product(String name, long brand, long dept, long cat, String price, int stock, boolean active) throws Exception {
+        return create("/admin/products", """
+                {"name":"%s","description":"Real product","brandId":%d,"departmentId":%d,"categoryId":%d,
+                 "price":%s,"stock":%d,"images":["https://cdn.example.com/%d.jpg"],"active":%s}
+                """.formatted(name, brand, dept, cat, price, stock, System.nanoTime(), active));
+    }
+
     @Test
-    void homeScreenHasBrandsApparelsAndCarousel() throws Exception {
+    void storeStartsEmpty() throws Exception {
         mvc.perform(get("/home"))
                 .andExpect(status().isOk())
-                // 6 brand tiles are seeded, but Mango has no products so it is skipped
-                .andExpect(jsonPath("$.brands.length()").value(5))
-                .andExpect(jsonPath("$.apparels.length()").value(6))
-                .andExpect(jsonPath("$.carousels.length()").value(9))
-                .andExpect(jsonPath("$.brands[0].imageURL").value(startsWith("https://")));
+                .andExpect(jsonPath("$.productCount").value(0))
+                .andExpect(jsonPath("$.banners").isEmpty())
+                .andExpect(jsonPath("$.newArrivals").isEmpty());
+        mvc.perform(get("/products")).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/navigation")).andExpect(jsonPath("$").isEmpty());
     }
 
     @Test
-    void tabsListBrandsAndApparelsPerGender() throws Exception {
-        mvc.perform(get("/tabs"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.women.brands.length()").value(10))
-                .andExpect(jsonPath("$.men.apparels.length()").value(greaterThan(0)))
-                .andExpect(jsonPath("$.homeAndLiving.brands[0].value").isString());
+    void adminApiRequiresAdminRole() throws Exception {
+        mvc.perform(get("/admin/products")).andExpect(status().isUnauthorized());
+        as(user, get("/admin/products")).andExpect(status().isForbidden());
+        as(admin, get("/admin/products")).andExpect(status().isOk());
+        // an ADMIN claim signed with someone else's key is ignored
+        as(token("boss", "ADMIN", "forged-secret-forged-secret-forged"), get("/admin/products"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/products").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void productsAreFilteredSortedAndPaged() throws Exception {
-        // gender 1 = Women (295 products), price range 1 = Under $50 (32 of them)
-        mvc.perform(get("/products").param("q", "genders=1::prices=1::sortby=3::page=0,16"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalCount").value(32))
-                .andExpect(jsonPath("$.products.length()").value(16))
-                .andExpect(jsonPath("$.products[0].price").value(10.0))
-                .andExpect(jsonPath("$.products[0].name").value("Women Solid Parallel Trousers"));
+    void catalogCreatedByAdminAppearsInStorefront() throws Exception {
+        long women = taxonomy("departments", "Women", false);
+        long men = taxonomy("departments", "Men", false);
+        long dresses = taxonomy("categories", "Summer Dresses", true);
+        long shirts = taxonomy("categories", "Shirts", false);
+        long acme = taxonomy("brands", "Acme", true);
+        long zen = taxonomy("brands", "Zen Wear", false);
 
-        mvc.perform(get("/products").param("q", "genders=1::page=16,16"))
-                .andExpect(jsonPath("$.totalCount").value(295))
-                .andExpect(jsonPath("$.products.length()").value(16));
+        long cheapDress = product("Linen Wrap Dress", acme, women, dresses, "39.99", 10, true);
+        product("Silk Maxi Dress", zen, women, dresses, "129.00", 2, true);
+        product("Oxford Shirt", acme, men, shirts, "55.50", 0, true);
+        long hidden = product("Draft Dress", acme, women, dresses, "10.00", 5, false);
+        create("/admin/banners", """
+                {"title":"Summer sale","subtitle":"Up to 30% off","imageUrl":"https://cdn.example.com/b.jpg",
+                 "linkUrl":"/products?category=summer-dresses","position":1,"active":true}
+                """);
 
-        mvc.perform(get("/products").param("q", "category=all::sortby=4::page=0,5"))
-                .andExpect(jsonPath("$.totalCount").value(1114))
-                // the most expensive products are in the "Above $400" range
-                .andExpect(jsonPath("$.products[0].price").value(greaterThan(400.0)));
+        mvc.perform(get("/home"))
+                .andExpect(jsonPath("$.productCount").value(3))
+                .andExpect(jsonPath("$.banners[0].title").value("Summer sale"))
+                .andExpect(jsonPath("$.featuredCategories[0].slug").value("summer-dresses"))
+                .andExpect(jsonPath("$.featuredBrands[0].name").value("Acme"))
+                .andExpect(jsonPath("$.newArrivals.length()").value(3))
+                .andExpect(jsonPath("$.bestSellers").isEmpty());
+
+        mvc.perform(get("/navigation"))
+                .andExpect(jsonPath("$[?(@.slug=='women')].categories[0].count").value(contains(2)))
+                .andExpect(jsonPath("$[?(@.slug=='men')].brands[0].name").value(contains("Acme")));
+
+        mvc.perform(get("/products").param("department", "women").param("sort", "price_asc"))
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].name").value("Linen Wrap Dress"))
+                .andExpect(jsonPath("$.items[0].price").value(39.99))
+                .andExpect(jsonPath("$.items[1].stock").value(2));
+        mvc.perform(get("/products").param("price", "0-50,50-100"))
+                .andExpect(jsonPath("$.total").value(2));
+        mvc.perform(get("/products").param("q", "acme dress"))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(cheapDress));
+        mvc.perform(get("/products").param("q", "100%_"))
+                .andExpect(jsonPath("$.total").value(0));
+
+        mvc.perform(get("/filters").param("department", "women").param("brand", "acme"))
+                .andExpect(jsonPath("$.departments[?(@.id=='women')].count").value(contains(1)))
+                .andExpect(jsonPath("$.departments[?(@.id=='men')].count").value(contains(1)))
+                .andExpect(jsonPath("$.brands[?(@.id=='zen-wear')].count").value(contains(1)))
+                .andExpect(jsonPath("$.prices[0].count").value(1))
+                .andExpect(jsonPath("$.sorts.length()").value(4));
+
+        mvc.perform(get("/products/" + cheapDress))
+                .andExpect(jsonPath("$.brand.slug").value("acme"))
+                .andExpect(jsonPath("$.category.name").value("Summer Dresses"))
+                .andExpect(jsonPath("$.related.length()").value(1));
+
+        // hidden products: not in the storefront, still in the admin list and in lookups (flagged)
+        mvc.perform(get("/products/" + hidden)).andExpect(status().isNotFound());
+        as(admin, get("/admin/products").param("q", "draft"))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].active").value(false));
+        mvc.perform(get("/products/lookup").param("ids", cheapDress + "," + hidden + ",999999,abc"))
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.id==" + hidden + ")].active").value(contains(false)));
+
+        as(admin, get("/admin/inventory").param("lowStockThreshold", "2"))
+                .andExpect(jsonPath("$.outOfStock").value(1))
+                .andExpect(jsonPath("$.lowStock").value(2))
+                .andExpect(jsonPath("$.lowStockProducts[0].name").value("Oxford Shirt"));
     }
 
     @Test
-    void filterAttributesCountProductsPerCategory() throws Exception {
-        mvc.perform(get("/filter").param("q", "genders=1"))
+    void recommendationsFavourWhatWasViewedLast() throws Exception {
+        long men = taxonomy("departments", "Men", false);
+        long women = taxonomy("departments", "Women", false);
+        long jeans = taxonomy("categories", "Jeans", false);
+        long jackets = taxonomy("categories", "Jackets", false);
+        long tees = taxonomy("categories", "Tees", false);
+        long north = taxonomy("brands", "Northloom", false);
+        long harbor = taxonomy("brands", "Harbor", false);
+
+        long slim = product("Slim jeans", north, men, jeans, "60", 5, true);
+        long straight = product("Straight jeans", harbor, men, jeans, "55", 5, true);  // same category and department
+        long jacket = product("Field jacket", north, men, jackets, "90", 5, true);     // same brand and department
+        long womens = product("High-rise jeans", harbor, women, jeans, "58", 5, true); // same category only
+        long tee = product("Pocket tee", harbor, women, tees, "20", 5, true);          // nothing in common with slim
+        product("Sold out jeans", north, men, jeans, "50", 0, true);
+        product("Hidden jeans", north, men, jeans, "50", 5, false);
+
+        mvc.perform(get("/recommendations").param("basedOn", String.valueOf(slim)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.genders.length()").value(6))
-                .andExpect(jsonPath("$.genders[?(@.value=='Women')].totalItems").value(contains(295)))
-                .andExpect(jsonPath("$.prices[0].totalItems").value(32))
-                .andExpect(jsonPath("$.sortby.length()").value(4))
-                .andExpect(jsonPath("$.brands[0].totalItems").value(greaterThan(0)));
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) straight, (int) womens, (int) jacket)));
+
+        // the tee was viewed last, so the Harbor women's jeans move to the top
+        mvc.perform(get("/recommendations").param("basedOn", tee + "," + slim))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) womens, (int) straight, (int) jacket)));
+        mvc.perform(get("/recommendations").param("basedOn", tee + "," + slim).param("exclude", String.valueOf(womens))
+                        .param("limit", "1"))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) straight)));
+        mvc.perform(get("/recommendations").param("basedOn", "abc"))
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        // the product page uses the same ranking
+        mvc.perform(get("/products/" + slim))
+                .andExpect(jsonPath("$.related[*].id").value(contains((int) straight, (int) womens, (int) jacket)));
     }
 
     @Test
-    void searchSuggestionListContainsAllKeywordGroups() throws Exception {
-        mvc.perform(get("/search-suggestion-list"))
+    void taxonomyRulesAreEnforced() throws Exception {
+        long women = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Tops", false);
+        long brand = taxonomy("brands", "Acme", false);
+        product("Tee", brand, women, cat, "20", 1, true);
+
+        as(admin, post("/admin/brands").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"acme\"}"))
+                .andExpect(status().isConflict());
+        as(admin, delete("/admin/brands/" + brand)).andExpect(status().isConflict());
+        as(admin, get("/admin/brands")).andExpect(jsonPath("$[0].productCount").value(1));
+
+        as(admin, put("/admin/categories/" + cat).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Tops & Tees\",\"featured\":true}"))
+                .andExpect(jsonPath("$.slug").value("tops-tees"));
+
+        as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON).content("""
+                {"name":"","brandId":%d,"departmentId":%d,"categoryId":%d,"price":-1,"stock":-5,
+                 "images":["javascript:alert(1)"],"active":true}
+                """.formatted(brand, women, cat)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.name").exists())
+                .andExpect(jsonPath("$.details.price").exists())
+                .andExpect(jsonPath("$.details.stock").exists());
+        as(admin, post("/admin/banners").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"imageUrl\":\"https://x.example/b.jpg\",\"linkUrl\":\"javascript:alert(1)\",\"active\":true}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void uploadedImagesAreValidatedAndServed() throws Exception {
+        byte[] png = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+        String body = as(admin, multipart("/admin/uploads")
+                .file(new MockMultipartFile("file", "photo.png", "image/png", png)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.url").value(matchesPattern("/images/[0-9a-f-]{36}\\.png")))
+                .andReturn().getResponse().getContentAsString();
+        String url = JsonPath.read(body, "$.url");
+        mvc.perform(get(url))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.genderKeywords.length()").value(6))
-                .andExpect(jsonPath("$.apparelKeywords.length()").value(37))
-                .andExpect(jsonPath("$.brandKeywords.length()").value(273))
-                .andExpect(jsonPath("$.productKeywords.length()").value(725))
-                .andExpect(jsonPath("$.threeAttrKeywords[0].attr1_type").isString())
-                .andExpect(jsonPath("$.genderApparelKeywords[0].attr2_id").isNumber());
+                .andExpect(content().contentType(MediaType.IMAGE_PNG))
+                .andExpect(content().bytes(png));
+
+        // a script renamed to .png is refused because its bytes are not an image
+        as(admin, multipart("/admin/uploads")
+                .file(new MockMultipartFile("file", "evil.png", "image/png", "<script>alert(1)</script>".getBytes())))
+                .andExpect(status().isUnsupportedMediaType());
+        mvc.perform(multipart("/admin/uploads").file(new MockMultipartFile("file", "a.png", "image/png", png)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void stockReservationsAreAtomicAndIdempotent() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Tops", false);
+        long brand = taxonomy("brands", "Acme", false);
+        long a = product("Top A", brand, dept, cat, "20", 3, true);
+        long b = product("Top B", brand, dept, cat, "25", 1, true);
+
+        String reserve = """
+                {"orderRef":"order-1","items":[{"productId":%d,"quantity":2},{"productId":%d,"quantity":1}]}
+                """.formatted(a, b);
+        mvc.perform(post("/internal/stock/reserve").contentType(MediaType.APPLICATION_JSON).content(reserve))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/internal/stock/reserve").header("X-Internal-Api-Key", "wrong")
+                        .contentType(MediaType.APPLICATION_JSON).content(reserve))
+                .andExpect(status().isUnauthorized());
+        as(admin, post("/internal/stock/reserve").contentType(MediaType.APPLICATION_JSON).content(reserve))
+                .andExpect(status().isForbidden());
+
+        for (int i = 0; i < 2; i++) { // the retry must not take stock twice
+            mvc.perform(post("/internal/stock/reserve").header("X-Internal-Api-Key", "internal-test-key")
+                            .contentType(MediaType.APPLICATION_JSON).content(reserve))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("RESERVED"));
+        }
+        mvc.perform(get("/products/lookup").param("ids", a + "," + b))
+                .andExpect(jsonPath("$[?(@.id==" + a + ")].stock").value(contains(1)))
+                .andExpect(jsonPath("$[?(@.id==" + b + ")].stock").value(contains(0)));
+        mvc.perform(get("/home")).andExpect(jsonPath("$.bestSellers[0].id").value(a));
+
+        // all or nothing: A has 1 left (ok) but B has none, so A must stay at 1
+        mvc.perform(post("/internal/stock/reserve").header("X-Internal-Api-Key", "internal-test-key")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"orderRef":"order-2","items":[{"productId":%d,"quantity":1},{"productId":%d,"quantity":1}]}
+                                """.formatted(a, b)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.details['" + b + "']").value("Requested 1, available 0"));
+        mvc.perform(get("/products/lookup").param("ids", String.valueOf(a)))
+                .andExpect(jsonPath("$[0].stock").value(1));
+
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/internal/stock/release").header("X-Internal-Api-Key", "internal-test-key")
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"orderRef\":\"order-1\"}"))
+                    .andExpect(jsonPath("$.status").value("RELEASED"));
+        }
+        mvc.perform(get("/products/lookup").param("ids", a + "," + b))
+                .andExpect(jsonPath("$[?(@.id==" + a + ")].stock").value(contains(3)))
+                .andExpect(jsonPath("$[?(@.id==" + b + ")].stock").value(contains(1)));
     }
 }

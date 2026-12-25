@@ -1,304 +1,296 @@
 package com.ujjaval.ecommerce.paymentservice.service;
 
-import com.ujjaval.ecommerce.paymentservice.client.ProductCatalogClient;
-import com.ujjaval.ecommerce.paymentservice.dao.CustomerOrderRepository;
-import com.ujjaval.ecommerce.paymentservice.dto.*;
-import com.ujjaval.ecommerce.paymentservice.entity.CustomerOrder;
-import com.ujjaval.ecommerce.paymentservice.entity.OrderItem;
-import com.ujjaval.ecommerce.paymentservice.entity.OrderStatus;
+import com.ujjaval.ecommerce.paymentservice.client.CatalogClient;
+import com.ujjaval.ecommerce.paymentservice.client.CatalogClient.CatalogProduct;
+import com.ujjaval.ecommerce.paymentservice.client.CatalogClient.ReserveOutcome;
+import com.ujjaval.ecommerce.paymentservice.client.CatalogClient.StockLine;
+import com.ujjaval.ecommerce.paymentservice.dto.OrderDtos.*;
+import com.ujjaval.ecommerce.paymentservice.entity.*;
 import com.ujjaval.ecommerce.paymentservice.exception.ApiException;
-import com.ujjaval.ecommerce.paymentservice.model.ShippingOption;
+import com.ujjaval.ecommerce.paymentservice.gateway.PaymentGateway;
+import com.ujjaval.ecommerce.paymentservice.gateway.PaymentGateway.PaymentIntentCommand;
+import com.ujjaval.ecommerce.paymentservice.gateway.PaymentGateway.PaymentIntentDetails;
+import com.ujjaval.ecommerce.paymentservice.gateway.PaymentGateway.WebhookEvent;
+import com.ujjaval.ecommerce.paymentservice.repository.CustomerOrderRepository;
+import com.ujjaval.ecommerce.paymentservice.repository.OrderRefundRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.Instant;
 import java.util.*;
-import java.util.stream.Collectors;
 
+import static com.ujjaval.ecommerce.paymentservice.service.Money.fromCents;
+import static com.ujjaval.ecommerce.paymentservice.service.Money.toCents;
+
+/** Checkout and the customer's own orders. */
 @Service
 public class OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
-    private static final int MAX_QUANTITY_PER_PRODUCT = 10;
-
-    private final CustomerOrderRepository orderRepository;
-    private final ProductCatalogClient catalogClient;
-    private final PaymentGateway paymentGateway;
+    private final CustomerOrderRepository orders;
+    private final OrderRefundRepository refunds;
+    private final CatalogClient catalog;
+    private final PaymentGateway gateway;
+    private final PaymentSync paymentSync;
+    private final StockSyncService stockSync;
+    private final OrderCancellation cancellation;
+    private final CashOnDeliverySettings cod;
+    private final TransactionTemplate tx;
     private final String currency;
 
-    public OrderService(CustomerOrderRepository orderRepository,
-                        ProductCatalogClient catalogClient,
-                        PaymentGateway paymentGateway,
+    public OrderService(CustomerOrderRepository orders, OrderRefundRepository refunds, CatalogClient catalog,
+                        PaymentGateway gateway, PaymentSync paymentSync, StockSyncService stockSync,
+                        OrderCancellation cancellation, CashOnDeliverySettings cod, TransactionTemplate tx,
                         @Value("${stripe.currency:usd}") String currency) {
-        this.orderRepository = orderRepository;
-        this.catalogClient = catalogClient;
-        this.paymentGateway = paymentGateway;
+        this.orders = orders;
+        this.refunds = refunds;
+        this.catalog = catalog;
+        this.gateway = gateway;
+        this.paymentSync = paymentSync;
+        this.stockSync = stockSync;
+        this.cancellation = cancellation;
+        this.cod = cod;
+        this.tx = tx;
         this.currency = currency.toLowerCase(Locale.ROOT);
     }
 
+    public PaymentConfig config() {
+        return new PaymentConfig(gateway.isConfigured(), gateway.publishableKey(), currency,
+                Arrays.stream(ShippingOption.values())
+                        .map(o -> new ShippingOptionView(o.name(), o.label(), fromCents(o.chargeCents()))).toList(),
+                new CashOnDeliveryView(cod.enabled(), fromCents(cod.feeCents()),
+                        cod.maxOrderCents() > 0 ? fromCents(cod.maxOrderCents()) : null));
+    }
+
     /**
-     * Prices the cart from the catalog, stores a pending order and opens a Stripe PaymentIntent for the
-     * server-computed total. The browser then confirms the card payment against the returned client secret.
+     * Prices the bag from the catalog (never from the browser), checks stock, stores a pending order and
+     * opens a Stripe PaymentIntent for the server-computed total.
      */
     public CreatePaymentIntentResponse createPaymentIntent(CreatePaymentIntentRequest request, String username) {
-        if (!paymentGateway.isConfigured()) {
-            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "Payments are not configured on the server (STRIPE_SECRET_KEY is missing).");
+        if (!gateway.isConfigured()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Card payments are not set up on this store yet.");
         }
-
-        ShippingOption shippingOption = ShippingOption.fromKey(request.getShippingOption())
-                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
-                        "Unknown shipping option: " + request.getShippingOption()));
-
-        // Merge duplicate lines for the same product.
-        Map<Integer, Integer> quantities = new LinkedHashMap<>();
-        for (CartItem item : request.getItems()) {
-            quantities.merge(item.getProductId(), item.getQuantity(), Integer::sum);
-        }
-        quantities.forEach((id, qty) -> {
-            if (qty > MAX_QUANTITY_PER_PRODUCT) {
-                throw new ApiException(HttpStatus.BAD_REQUEST,
-                        "At most " + MAX_QUANTITY_PER_PRODUCT + " units of product " + id + " can be ordered.");
-            }
-        });
-
-        Map<Integer, CatalogProduct> products = catalogClient.findByIds(quantities.keySet());
-        List<Integer> missing = quantities.keySet().stream()
-                .filter(id -> !products.containsKey(id))
-                .collect(Collectors.toList());
-        if (!missing.isEmpty()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "These products no longer exist: " + missing);
-        }
-
-        ShippingAddress address = request.getShippingAddress();
-        CustomerOrder order = new CustomerOrder();
-        order.setStatus(OrderStatus.PENDING_PAYMENT);
-        order.setUsername(username);
-        order.setCustomerEmail(address.getEmail().trim().toLowerCase(Locale.ROOT));
-        order.setFirstName(address.getFirstName().trim());
-        order.setLastName(address.getLastName().trim());
-        order.setAddressLine1(address.getAddressLine1().trim());
-        order.setAddressLine2(blankToNull(address.getAddressLine2()));
-        order.setCity(address.getCity().trim());
-        order.setStateCode(address.getStateCode());
-        order.setZipCode(address.getZipCode());
-        order.setPhoneNumber(address.getPhoneNumber().replaceAll("[^0-9]", ""));
-        order.setShippingOption(shippingOption.name());
-        order.setDeliveryType(shippingOption.getLabel());
-        order.setCurrency(currency);
-
-        long subtotal = 0;
-        for (Map.Entry<Integer, Integer> entry : quantities.entrySet()) {
-            CatalogProduct product = products.get(entry.getKey());
-            long unitPrice = toCents(product.getPrice(), product.getId());
-
-            OrderItem item = new OrderItem();
-            item.setProductId(product.getId());
-            item.setProductName(product.getName());
-            item.setBrand(product.brandName());
-            item.setImageURL(product.getImageURL());
-            item.setUnitPriceCents(unitPrice);
-            item.setQuantity(entry.getValue());
-            order.addItem(item);
-
-            subtotal = Math.addExact(subtotal, item.getLineTotalCents());
-        }
-        order.setSubtotalCents(subtotal);
-        order.setDeliveryChargeCents(shippingOption.getChargeCents());
-        order.setTotalCents(Math.addExact(subtotal, shippingOption.getChargeCents()));
-
-        order = orderRepository.save(order);
+        CustomerOrder order = priceOrder(request, username);
+        order.setPaymentMethod(PaymentMethod.CARD);
+        order.setPaymentStatus(PaymentStatus.PENDING_PAYMENT);
+        CustomerOrder saved = orders.save(order);
 
         PaymentIntentDetails intent;
         try {
-            intent = paymentGateway.createPaymentIntent(PaymentIntentCommand.builder()
-                    .orderId(order.getId())
-                    .amountCents(order.getTotalCents())
-                    .currency(currency)
-                    .receiptEmail(order.getCustomerEmail())
-                    .shippingName(order.getFirstName() + " " + order.getLastName())
-                    .shippingPhone(order.getPhoneNumber())
-                    .line1(order.getAddressLine1())
-                    .line2(order.getAddressLine2())
-                    .city(order.getCity())
-                    .state(order.getStateCode())
-                    .postalCode(order.getZipCode())
-                    .build());
+            intent = gateway.createPaymentIntent(new PaymentIntentCommand(saved.getId(), saved.getTotalCents(), currency,
+                    saved.getCustomerEmail(), saved.getFirstName() + " " + saved.getLastName(), saved.getPhoneNumber(),
+                    saved.getAddressLine1(), saved.getAddressLine2(), saved.getCity(), saved.getStateCode(),
+                    saved.getZipCode()));
         } catch (ApiException e) {
-            order.setStatus(OrderStatus.PAYMENT_FAILED);
-            order.setFailureReason(truncate(e.getMessage()));
-            orderRepository.save(order);
+            saved.setPaymentStatus(PaymentStatus.PAYMENT_FAILED);
+            saved.setFailureReason(PaymentSync.truncate(e.getMessage()));
+            orders.save(saved);
             throw e;
         }
-
-        order.setPaymentIntentId(intent.getId());
-        order = orderRepository.save(order);
-        log.info("Order {} created for {} cents, PaymentIntent {}", order.getId(), order.getTotalCents(), intent.getId());
-
-        return new CreatePaymentIntentResponse(order.getId(), intent.getId(), intent.getClientSecret(), currency,
-                fromCents(order.getSubtotalCents()), fromCents(order.getDeliveryChargeCents()),
-                fromCents(order.getTotalCents()));
+        saved.setPaymentIntentId(intent.id());
+        saved = orders.save(saved);
+        log.info("Order {} created for {} cents, PaymentIntent {}", saved.getId(), saved.getTotalCents(), intent.id());
+        return new CreatePaymentIntentResponse(saved.getId(), intent.id(), intent.clientSecret(), currency,
+                fromCents(saved.getSubtotalCents()), fromCents(saved.getDeliveryChargeCents()),
+                fromCents(saved.getTotalCents()));
     }
 
     /**
-     * Called by the browser after Stripe.js confirmed the card. The order is only marked paid once Stripe
-     * itself reports the PaymentIntent as succeeded for the exact amount of the order.
+     * Places a cash on delivery order for a signed-in customer. It is confirmed straight away and its stock is
+     * taken now, because nothing else will hold the items until the courier delivers them.
      */
-    @Transactional
-    public OrderResponse confirmPayment(ConfirmPaymentRequest request) {
-        CustomerOrder order = orderRepository.findById(request.getOrderId())
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found."));
-
-        if (order.getPaymentIntentId() == null || !order.getPaymentIntentId().equals(request.getPaymentIntentId())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Payment does not belong to this order.");
+    public OrderView placeCashOrder(CreatePaymentIntentRequest request, String username) {
+        if (!cod.enabled()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Cash on delivery is not offered on this store.");
+        }
+        if (username == null) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "Sign in to pay with cash on delivery.");
+        }
+        long open = orders.countByUsernameAndPaymentStatusAndFulfillmentStatusIn(username, PaymentStatus.CASH_DUE,
+                List.of(FulfillmentStatus.UNFULFILLED, FulfillmentStatus.PROCESSING, FulfillmentStatus.SHIPPED));
+        if (open >= cod.maxOpenOrdersPerCustomer()) {
+            throw new ApiException(HttpStatus.CONFLICT, "You already have " + open + " cash on delivery "
+                    + (open == 1 ? "order" : "orders") + " on the way. Pay by card, or wait until one is delivered.");
         }
 
-        if (order.getStatus() != OrderStatus.PAID) {
-            applyPaymentIntent(order, paymentGateway.retrievePaymentIntent(order.getPaymentIntentId()));
+        CustomerOrder order = priceOrder(request, username);
+        order.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY);
+        order.setPaymentStatus(PaymentStatus.CASH_DUE);
+        order.setPaymentFeeCents(cod.feeCents());
+        order.setTotalCents(Math.addExact(order.getTotalCents(), cod.feeCents()));
+        if (request.expectedTotal() != null && toCents(request.expectedTotal()) != order.getTotalCents()) {
+            throw new ApiException(HttpStatus.CONFLICT, "Prices changed since you added these items. The total is now "
+                    + fromCents(order.getTotalCents()) + " " + currency.toUpperCase(Locale.ROOT)
+                    + ". Check your bag, then place the order again.");
         }
-        return toResponse(order);
+        if (cod.maxOrderCents() > 0 && order.getTotalCents() > cod.maxOrderCents()) {
+            throw new ApiException(HttpStatus.CONFLICT, "Cash on delivery is available for orders up to "
+                    + fromCents(cod.maxOrderCents()) + " " + currency.toUpperCase(Locale.ROOT) + ". Pay by card instead.");
+        }
+        CustomerOrder saved = orders.save(order);
+
+        ReserveOutcome outcome = catalog.reserve(saved.stockReference(), saved.getItems().stream()
+                .map(i -> new StockLine(i.getProductId(), i.getQuantity())).toList());
+        switch (outcome) {
+            case RESERVED -> {
+                saved.setStockStatus(StockStatus.RESERVED);
+                saved = orders.save(saved);
+            }
+            case SHORTAGE -> {
+                orders.delete(saved);
+                throw new ApiException(HttpStatus.CONFLICT,
+                        "An item in your bag sold out while you were checking out. Review your bag and try again.");
+            }
+            case UNAVAILABLE -> {
+                // The order stands; StockSyncService retries the reservation every minute.
+            }
+        }
+        log.info("Cash on delivery order {} placed for {} cents", saved.getId(), saved.getTotalCents());
+        return view(saved.getId());
     }
 
-    /** Handles a verified Stripe webhook event. Unknown events and unknown intents are ignored. */
-    @Transactional
+    /** Lets a signed-in customer cancel their own order before the store starts on it. */
+    public OrderView cancelMine(Long id, String username) {
+        CustomerOrder order = orders.findById(id)
+                .filter(o -> username.equals(o.getUsername()))
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found."));
+        if (!OrderCancellation.customerMayCancel(order)) {
+            throw new ApiException(HttpStatus.CONFLICT, order.getFulfillmentStatus() == FulfillmentStatus.CANCELLED
+                    ? "This order is already cancelled."
+                    : "This order is already being prepared, so it can no longer be cancelled here. Contact the store.");
+        }
+        cancellation.cancel(id, "Cancelled by the customer", username);
+        return view(id);
+    }
+
+    /** Builds an unsaved order priced from the catalog, after checking every item can be sold. */
+    private CustomerOrder priceOrder(CreatePaymentIntentRequest request, String username) {
+        ShippingOption shipping = ShippingOption.fromId(request.shippingOption())
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Unknown delivery option."));
+
+        Map<Long, Integer> quantities = new LinkedHashMap<>();
+        request.items().forEach(i -> quantities.merge(i.productId(), i.quantity(), Integer::sum));
+        quantities.forEach((id, qty) -> {
+            if (qty > 10) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "At most 10 of each product can be ordered.");
+            }
+        });
+
+        Map<Long, CatalogProduct> products = catalog.lookup(quantities.keySet());
+        Map<String, String> problems = new LinkedHashMap<>();
+        quantities.forEach((id, qty) -> {
+            CatalogProduct p = products.get(id);
+            if (p == null || !p.active()) {
+                problems.put(String.valueOf(id), (p == null ? "This product" : p.name()) + " is no longer available.");
+            } else if (p.stock() < qty) {
+                problems.put(String.valueOf(id), p.stock() == 0 ? p.name() + " is sold out."
+                        : "Only " + p.stock() + " of " + p.name() + " left.");
+            } else if (p.price() == null || p.price().signum() <= 0) {
+                problems.put(String.valueOf(id), p.name() + " cannot be sold right now.");
+            }
+        });
+        if (!problems.isEmpty()) {
+            throw new ApiException(HttpStatus.CONFLICT, problems.values().iterator().next(), problems);
+        }
+
+        ShippingAddress a = request.shippingAddress();
+        CustomerOrder order = new CustomerOrder();
+        order.setUsername(username);
+        order.setCustomerEmail(a.email().trim().toLowerCase(Locale.ROOT));
+        order.setFirstName(a.firstName().trim());
+        order.setLastName(a.lastName().trim());
+        order.setAddressLine1(a.addressLine1().trim());
+        order.setAddressLine2(a.addressLine2() == null || a.addressLine2().isBlank() ? null : a.addressLine2().trim());
+        order.setCity(a.city().trim());
+        order.setStateCode(a.stateCode());
+        order.setZipCode(a.zipCode());
+        order.setPhoneNumber(a.phoneNumber().replaceAll("[^0-9]", ""));
+        order.setShippingOption(shipping.name());
+        order.setDeliveryType(shipping.label());
+        order.setCurrency(currency);
+
+        long subtotal = 0;
+        for (Map.Entry<Long, Integer> line : quantities.entrySet()) {
+            CatalogProduct p = products.get(line.getKey());
+            OrderItem item = new OrderItem();
+            item.setProductId(p.id());
+            item.setProductName(p.name());
+            item.setBrand(p.brand());
+            item.setImageUrl(p.imageUrl());
+            item.setUnitPriceCents(toCents(p.price()));
+            item.setQuantity(line.getValue());
+            order.addItem(item);
+            subtotal = Math.addExact(subtotal, item.getLineTotalCents());
+        }
+        order.setSubtotalCents(subtotal);
+        order.setDeliveryChargeCents(shipping.chargeCents());
+        order.setTotalCents(Math.addExact(subtotal, shipping.chargeCents()));
+        return order;
+    }
+
+    /** Called by the browser after Stripe.js confirmed the card; the order is updated from Stripe's own data. */
+    public OrderView confirmPayment(ConfirmPaymentRequest request) {
+        CustomerOrder order = orders.findById(request.orderId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found."));
+        if (order.getPaymentIntentId() == null || !order.getPaymentIntentId().equals(request.paymentIntentId())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Payment does not belong to this order.");
+        }
+        syncFromStripe(order.getId());
+        stockSync.ensureReserved(order.getId());
+        return view(order.getId());
+    }
+
+    /** Handles a verified Stripe webhook. Events for unknown payments are ignored. */
     public void handleWebhook(WebhookEvent event) {
-        if (event.getPaymentIntentId() == null || !event.getType().startsWith("payment_intent.")) {
+        String type = event.type() == null ? "" : event.type();
+        if (event.paymentIntentId() == null
+                || !(type.startsWith("payment_intent.") || type.startsWith("charge.") || type.startsWith("refund."))) {
             return;
         }
-        orderRepository.findByPaymentIntentId(event.getPaymentIntentId()).ifPresent(order -> {
-            if (order.getStatus() != OrderStatus.PAID) {
-                // Re-read the intent instead of trusting the event body, so ordering of events does not matter.
-                applyPaymentIntent(order, paymentGateway.retrievePaymentIntent(order.getPaymentIntentId()));
-            }
+        orders.findByPaymentIntentId(event.paymentIntentId()).ifPresent(order -> {
+            syncFromStripe(order.getId());
+            stockSync.ensureReserved(order.getId());
         });
     }
 
-    @Transactional(readOnly = true)
-    public List<OrderResponse> findOrdersForUser(String username) {
-        return orderRepository.findByUsernameOrderByCreatedAtDesc(username).stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+    public List<OrderView> ordersFor(String username) {
+        return orders.findByUsernameOrderByCreatedAtDesc(username).stream()
+                .filter(o -> o.getPaymentStatus() != PaymentStatus.PENDING_PAYMENT || o.getPaymentIntentId() != null)
+                .map(o -> OrderViews.view(o, refunds.findByOrderIdOrderByIdAsc(o.getId())))
+                .toList();
     }
 
-    @Transactional(readOnly = true)
-    public OrderResponse findOrderForUser(Long orderId, String username) {
-        return orderRepository.findById(orderId)
+    public OrderView orderFor(Long id, String username) {
+        return orders.findById(id)
                 .filter(o -> username.equals(o.getUsername()))
-                .map(this::toResponse)
+                .map(o -> OrderViews.view(o, refunds.findByOrderIdOrderByIdAsc(o.getId())))
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found."));
     }
 
-    void applyPaymentIntent(CustomerOrder order, PaymentIntentDetails intent) {
-        if (!intent.getId().equals(order.getPaymentIntentId())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Payment does not belong to this order.");
-        }
-
-        String status = intent.getStatus();
-        if ("succeeded".equals(status)) {
-            boolean amountMatches = intent.getAmount() != null && intent.getAmount() == order.getTotalCents()
-                    && order.getCurrency().equalsIgnoreCase(intent.getCurrency());
-            boolean orderMatches = intent.getOrderIdMetadata() == null
-                    || intent.getOrderIdMetadata().equals(String.valueOf(order.getId()));
-            if (!amountMatches || !orderMatches) {
-                log.error("PaymentIntent {} does not match order {} (amount {} {} vs {} {})", intent.getId(),
-                        order.getId(), intent.getAmount(), intent.getCurrency(), order.getTotalCents(), order.getCurrency());
-                order.setStatus(OrderStatus.PAYMENT_FAILED);
-                order.setFailureReason("Paid amount does not match the order total. Please contact support.");
-                orderRepository.save(order);
+    private void syncFromStripe(Long orderId) {
+        String intentId = orders.findById(orderId).orElseThrow().getPaymentIntentId();
+        // Read Stripe first, outside the transaction, and re-read the intent rather than trusting the event body.
+        PaymentIntentDetails intent = gateway.retrievePaymentIntent(intentId);
+        for (int attempt = 0; ; attempt++) {
+            try {
+                tx.executeWithoutResult(status -> paymentSync.apply(orders.findById(orderId).orElseThrow(), intent));
                 return;
+            } catch (ObjectOptimisticLockingFailureException e) {
+                // The webhook and the browser confirmed at the same moment; apply again on fresh data.
+                if (attempt == 2) {
+                    throw e;
+                }
             }
-
-            order.setStatus(OrderStatus.PAID);
-            order.setPaidAt(Instant.now());
-            order.setFailureReason(null);
-            order.setChargeId(intent.getChargeId());
-            order.setBalanceTransactionId(intent.getBalanceTransactionId());
-            order.setReceiptUrl(intent.getReceiptUrl());
-            order.setCardBrand(intent.getCardBrand());
-            order.setCardLast4(intent.getCardLast4());
-            order.setCardExpMonth(intent.getCardExpMonth());
-            order.setCardExpYear(intent.getCardExpYear());
-            orderRepository.save(order);
-            log.info("Order {} paid, charge {}", order.getId(), intent.getChargeId());
-        } else if ("canceled".equals(status)
-                || ("requires_payment_method".equals(status) && intent.getLastErrorMessage() != null)) {
-            // A declined card leaves the intent in requires_payment_method with an error; the customer may
-            // retry with another card, which can still move this order to PAID later.
-            order.setStatus(OrderStatus.PAYMENT_FAILED);
-            order.setFailureReason(truncate(intent.getLastErrorMessage() != null
-                    ? intent.getLastErrorMessage() : "The payment was cancelled."));
-            orderRepository.save(order);
         }
-        // processing / requires_action / requires_confirmation: still in flight, keep PENDING_PAYMENT.
     }
 
-    OrderResponse toResponse(CustomerOrder o) {
-        List<OrderResponse.Item> items = o.getItems().stream()
-                .map(i -> OrderResponse.Item.builder()
-                        .productId(i.getProductId())
-                        .productName(i.getProductName())
-                        .brand(i.getBrand())
-                        .imageURL(i.getImageURL())
-                        .unitPrice(fromCents(i.getUnitPriceCents()))
-                        .quantity(i.getQuantity())
-                        .lineTotal(fromCents(i.getLineTotalCents()))
-                        .build())
-                .collect(Collectors.toList());
-
-        OrderResponse.Card card = o.getCardLast4() == null ? null : OrderResponse.Card.builder()
-                .brand(o.getCardBrand())
-                .last4(o.getCardLast4())
-                .expMonth(o.getCardExpMonth())
-                .expYear(o.getCardExpYear())
-                .build();
-
-        return OrderResponse.builder()
-                .orderId(o.getId())
-                .status(o.getStatus().name())
-                .paymentFailed(o.getStatus() == OrderStatus.PAYMENT_FAILED)
-                .failureReason(o.getFailureReason())
-                .email(o.getCustomerEmail())
-                .shippingAddress(new ShippingAddress(o.getFirstName(), o.getLastName(), o.getCustomerEmail(),
-                        o.getAddressLine1(), o.getAddressLine2(), o.getCity(), o.getStateCode(), o.getZipCode(),
-                        o.getPhoneNumber()))
-                .shippingOption(o.getShippingOption())
-                .deliveryType(o.getDeliveryType())
-                .items(items)
-                .subtotal(fromCents(o.getSubtotalCents()))
-                .deliveryCharge(fromCents(o.getDeliveryChargeCents()))
-                .total(fromCents(o.getTotalCents()))
-                .currency(o.getCurrency())
-                .chargeId(o.getChargeId())
-                .receiptUrl(o.getReceiptUrl())
-                .card(card)
-                .createdAt(o.getCreatedAt())
-                .paidAt(o.getPaidAt())
-                .build();
-    }
-
-    static long toCents(BigDecimal price, int productId) {
-        if (price == null || price.signum() <= 0) {
-            throw new ApiException(HttpStatus.CONFLICT, "Product " + productId + " has no valid price.");
-        }
-        return price.setScale(2, RoundingMode.HALF_UP).movePointRight(2).longValueExact();
-    }
-
-    static BigDecimal fromCents(long cents) {
-        return BigDecimal.valueOf(cents, 2);
-    }
-
-    private static String blankToNull(String s) {
-        return s == null || s.isBlank() ? null : s.trim();
-    }
-
-    private static String truncate(String s) {
-        return s == null || s.length() <= 500 ? s : s.substring(0, 500);
+    private OrderView view(Long orderId) {
+        CustomerOrder order = orders.findById(orderId).orElseThrow();
+        return OrderViews.view(order, refunds.findByOrderIdOrderByIdAsc(orderId));
     }
 }
