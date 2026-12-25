@@ -7,6 +7,7 @@ import Container from '@mui/material/Container';
 import Typography from '@mui/material/Typography';
 import { selectUser } from '../app/authSlice';
 import OrderSummary from '../components/OrderSummary';
+import { money } from '../utils/format';
 
 export default function OrderConfirmationPage() {
   const { state } = useLocation();
@@ -14,6 +15,7 @@ export default function OrderConfirmationPage() {
   if (!state?.orderId) return <Navigate to="/" replace />;
   const { order, orderId } = state;
   const cancelled = order?.fulfillmentStatus === 'CANCELLED';
+  const cash = order?.paymentMethod === 'CASH_ON_DELIVERY';
 
   return (
     <Container maxWidth="md" sx={{ pt: { xs: 4, md: 6 } }}>
@@ -21,9 +23,10 @@ export default function OrderConfirmationPage() {
         {cancelled ? `Order #${orderId} was cancelled` : `Thank you, order #${orderId} is in`}
       </Typography>
       <Typography sx={{ mt: 1, mb: 4, color: 'text.secondary' }}>
-        {cancelled
-          ? 'Your payment has been refunded in full. It can take 5 to 10 business days to appear on your statement.'
-          : `A receipt from Stripe is on its way to ${order?.email ?? 'your email'}.`}
+        {cancelled && cash && 'Nothing is due for this order.'}
+        {cancelled && !cash && 'Your payment has been refunded in full. It can take 5 to 10 business days to appear on your statement.'}
+        {!cancelled && cash && `Pay ${money(order.total, order.currency)} in cash when it arrives. You can follow the order in My orders.`}
+        {!cancelled && !cash && `A receipt from Stripe is on its way to ${order?.email ?? 'your email'}.`}
       </Typography>
       {order ? (
         <OrderSummary order={order} />

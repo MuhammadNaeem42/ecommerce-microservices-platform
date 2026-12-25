@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { useDispatch, useSelector } from 'react-redux';
 import Alert from '@mui/material/Alert';
@@ -17,8 +17,10 @@ import { errorMessage } from '../api/api';
 import { addToBag, MAX_PER_PRODUCT, selectBagItems } from '../app/bagSlice';
 import EmptyState from '../components/EmptyState';
 import PriceTag from '../components/PriceTag';
-import ProductGrid from '../components/ProductGrid';
 import ProductImage from '../components/ProductImage';
+import ProductShelf from '../components/ProductShelf';
+import { clearRecentlyViewed, productViewed } from '../app/recentlyViewedSlice';
+import { useBoughtTogether, useRecentlyViewed } from '../hooks/useRecommendations';
 import { palette } from '../theme';
 
 export default function ProductPage() {
@@ -30,6 +32,15 @@ export default function ProductPage() {
   const [imageIndex, setImageIndex] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
+  const productId = Number(id);
+  const seeds = useMemo(() => [productId], [productId]);
+  const alsoBought = useBoughtTogether(seeds, { exclude: seeds, limit: 4 });
+  const recent = useRecentlyViewed({ exclude: seeds, limit: 4 });
+
+  const viewedId = product?.active ? product.id : null;
+  useEffect(() => {
+    if (viewedId) dispatch(productViewed(viewedId));
+  }, [viewedId, dispatch]);
 
   if (isLoading) {
     return (
@@ -126,12 +137,11 @@ export default function ProductPage() {
         </Box>
       </Box>
 
-      {product.related.length > 0 && (
-        <Box component="section" sx={{ mt: 8 }}>
-          <Typography variant="h2" sx={{ mb: 2.5 }}>More {product.category.name.toLowerCase()}</Typography>
-          <ProductGrid products={product.related} />
-        </Box>
-      )}
+      <ProductShelf title="Customers also bought" products={alsoBought.products} />
+      <ProductShelf title="You may also like"
+        products={product.related.filter((r) => !alsoBought.products.some((b) => b.id === r.id))} />
+      <ProductShelf title="Recently viewed" products={recent.products}
+        action={<Button onClick={() => dispatch(clearRecentlyViewed())}>Clear</Button>} />
 
       <Snackbar
         open={added}

@@ -29,16 +29,18 @@ public class CatalogQueryService {
     private final CategoryRepository categories;
     private final BrandRepository brands;
     private final BannerRepository banners;
+    private final RecommendationService recommendations;
     private final EntityManager em;
 
     public CatalogQueryService(ProductRepository products, DepartmentRepository departments,
                                CategoryRepository categories, BrandRepository brands, BannerRepository banners,
-                               EntityManager em) {
+                               RecommendationService recommendations, EntityManager em) {
         this.products = products;
         this.departments = departments;
         this.categories = categories;
         this.brands = brands;
         this.banners = banners;
+        this.recommendations = recommendations;
         this.em = em;
     }
 
@@ -90,8 +92,7 @@ public class CatalogQueryService {
         Product p = products.findDetailedById(id)
                 .filter(Product::isActive)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Product not found."));
-        List<ProductCard> related = products.findByActiveTrueAndCategoryIdAndIdNotOrderBySoldCountDescIdDesc(
-                p.getCategory().getId(), p.getId(), PageRequest.of(0, 4)).stream().map(CatalogQueryService::card).toList();
+        List<ProductCard> related = recommendations.similarTo(List.of(p.getId()), List.of(), 4);
         return new ProductDetail(p.getId(), p.getName(), p.getDescription(), p.getPrice(), List.copyOf(p.getImages()),
                 ref(p.getBrand()), ref(p.getDepartment()), ref(p.getCategory()), p.getStock(), p.getStock() > 0,
                 p.isActive(), related);

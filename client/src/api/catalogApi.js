@@ -14,6 +14,16 @@ export const catalogApi = api.injectEndpoints({
       query: (ids) => `catalog/products/lookup?ids=${ids.join(',')}`,
       keepUnusedDataFor: 0,
     }),
+    /** Current data for product shelves (recently viewed, bought together); cached like other catalog reads. */
+    getProductCards: build.query({
+      query: (ids) => `catalog/products/lookup?ids=${ids.join(',')}`,
+      providesTags: ['Catalog'],
+    }),
+    getRecommendations: build.query({
+      query: ({ basedOn, exclude = [], limit }) =>
+        `catalog/recommendations${toQuery({ basedOn: basedOn.join(','), exclude: exclude.join(','), limit })}`,
+      providesTags: ['Catalog'],
+    }),
 
     // ---- administration ----
     getTaxonomy: build.query({
@@ -74,7 +84,7 @@ export const catalogApi = api.injectEndpoints({
 
 export const {
   useGetHomeQuery, useGetNavigationQuery, useGetProductsQuery, useGetFiltersQuery, useGetProductQuery,
-  useLookupProductsQuery, useGetTaxonomyQuery, useSaveTaxonomyMutation, useDeleteTaxonomyMutation,
+  useLookupProductsQuery, useGetProductCardsQuery, useGetRecommendationsQuery, useGetTaxonomyQuery, useSaveTaxonomyMutation, useDeleteTaxonomyMutation,
   useGetAdminProductsQuery, useGetAdminProductQuery, useSaveProductMutation, useDeleteProductMutation,
   useGetInventoryQuery, useGetBannersQuery, useSaveBannerMutation, useDeleteBannerMutation, useUploadImageMutation,
 } = catalogApi;

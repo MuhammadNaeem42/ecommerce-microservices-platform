@@ -21,12 +21,13 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import {
-  useCancelOrderMutation, useGetAdminOrderQuery, useRefundOrderMutation, useUpdateFulfillmentMutation,
+  useCancelOrderMutation, useGetAdminOrderQuery, useRecordCashReceivedMutation, useRefundOrderMutation,
+  useUpdateFulfillmentMutation,
 } from '../../api/paymentApi';
 import { errorMessage, fieldErrors } from '../../api/api';
 import OrderSummary from '../../components/OrderSummary';
 import { dateTime, fulfillmentStatus, money } from '../../utils/format';
-import { PageHeader } from './common';
+import { ConfirmDialog, PageHeader } from './common';
 import { useToast } from './helpers';
 
 const SHIPPABLE = ['UNFULFILLED', 'PROCESSING', 'SHIPPED', 'DELIVERED'];
@@ -70,21 +71,23 @@ function FulfillmentForm({ order, onDone }) {
 function RefundDialog({ order, onClose, onDone }) {
   const [refund, { error, isLoading }] = useRefundOrderMutation();
   const remaining = Number(order.total) - Number(order.refunded);
+  const cash = order.paymentMethod === 'CASH_ON_DELIVERY';
   const { control, handleSubmit } = useForm({ defaultValues: { amount: remaining.toFixed(2), reason: '' } });
   const onSubmit = async ({ amount, reason }) => {
     const value = Number(amount);
     const body = { amount: Math.abs(value - remaining) < 0.005 ? null : value, reason: reason.trim() || null };
     const result = await refund({ id: order.orderId, body });
-    if (!result.error) onDone(`Refunded ${money(value, order.currency)}`);
+    if (!result.error) onDone(cash ? `Recorded a refund of ${money(value, order.currency)}` : `Refunded ${money(value, order.currency)}`);
   };
   return (
     <Dialog open onClose={isLoading ? undefined : onClose} maxWidth="xs" fullWidth>
       <Box component="form" noValidate onSubmit={handleSubmit(onSubmit)}>
-        <DialogTitle>Refund order #{order.orderId}</DialogTitle>
+        <DialogTitle>{cash ? 'Record a refund' : 'Refund'} for order #{order.orderId}</DialogTitle>
         <DialogContent sx={{ display: 'grid', gap: 2 }}>
           <DialogContentText>
-            The money goes back to the customer's card through Stripe. Up to {money(remaining, order.currency)} can be refunded.
-            The order stays open; to stop it and restock the items, cancel it instead.
+            {cash
+              ? `This order was paid in cash, so the money cannot go back through Stripe. Pay the customer back yourself (cash or bank transfer), then record it here so sales stay right. Up to ${money(remaining, order.currency)}.`
+              : `The money goes back to the customer's card through Stripe. Up to ${money(remaining, order.currency)} can be refunded. The order stays open; to stop it and restock the items, cancel it instead.`}
           </DialogContentText>
           <Controller name="amount" control={control}
             rules={{ validate: (v) => (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) >= 0.01 && Number(v) <= remaining + 0.001) || `Enter an amount from 0.01 to ${remaining.toFixed(2)}` }}
@@ -98,7 +101,9 @@ function RefundDialog({ order, onClose, onDone }) {
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button onClick={onClose} disabled={isLoading}>Cancel</Button>
-          <Button type="submit" variant="contained" color="error" disabled={isLoading}>{isLoading ? 'Refunding…' : 'Refund'}</Button>
+          <Button type="submit" variant="contained" color="error" disabled={isLoading}>
+            {isLoading ? 'Saving…' : cash ? 'Record refund' : 'Refund'}
+          </Button>
         </DialogActions>
       </Box>
     </Dialog>
@@ -118,8 +123,9 @@ function CancelDialog({ order, onClose, onDone }) {
       <DialogTitle>Cancel order #{order.orderId}?</DialogTitle>
       <DialogContent sx={{ display: 'grid', gap: 2 }}>
         <DialogContentText>
-          {remaining > 0 ? `${money(remaining, order.currency)} is refunded to the customer's card, ` : 'Nothing is left to refund. '}
-          the items go back into stock and the customer sees the order as cancelled.
+          {order.paymentStatus === 'CASH_DUE'
+            ? `Nothing was paid, so nothing is refunded. ${order.fulfillmentStatus === 'SHIPPED' ? 'Use this when the customer refused the parcel and it came back: ' : ''}the items go back into stock and the customer sees the order as cancelled.`
+            : `${remaining > 0 ? `${money(remaining, order.currency)} is refunded to the customer's card, ` : 'Nothing is left to refund, '}the items go back into stock and the customer sees the order as cancelled.`}
         </DialogContentText>
         <TextField label="Reason shown to the customer (optional)" value={reason} onChange={(e) => setReason(e.target.value)}
           multiline minRows={2} slotProps={{ htmlInput: { maxLength: 500 } }} />
@@ -138,17 +144,25 @@ export default function AdminOrderDetailPage() {
   const { data: order, isLoading, error } = useGetAdminOrderQuery(id);
   const [dialog, setDialog] = useState(null);
   const [toast, showToast] = useToast();
+  const [recordCash, cashState] = useRecordCashReceivedMutation();
 
   if (isLoading) return <Skeleton variant="rectangular" height={480} />;
   if (error) return <Alert severity="error">{error.status === 404 ? 'Order not found.' : errorMessage(error)}</Alert>;
 
   const paid = ['PAID', 'PARTIALLY_REFUNDED'].includes(order.paymentStatus);
+  const cashDue = order.paymentStatus === 'CASH_DUE';
   const cancelled = order.fulfillmentStatus === 'CANCELLED';
-  const canFulfil = paid && !cancelled;
+  const canFulfil = (paid || cashDue) && !cancelled;
   const canRefund = paid && Number(order.total) > Number(order.refunded);
-  const canCancel = ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(order.paymentStatus)
-    && ['UNFULFILLED', 'PROCESSING'].includes(order.fulfillmentStatus);
+  const canCancel = cashDue
+    ? ['UNFULFILLED', 'PROCESSING', 'SHIPPED'].includes(order.fulfillmentStatus)
+    : ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(order.paymentStatus)
+      && ['UNFULFILLED', 'PROCESSING'].includes(order.fulfillmentStatus);
   const done = (message) => { setDialog(null); showToast(message); };
+  const confirmCash = async () => {
+    const result = await recordCash(order.orderId);
+    if (!result.error) done(`Cash recorded, order #${order.orderId} is paid`);
+  };
 
   return (
     <>
@@ -157,14 +171,21 @@ export default function AdminOrderDetailPage() {
         title={`Order #${order.orderId}`}
         description={`Placed ${dateTime(order.createdAt)} by ${order.username ? `${order.username} (${order.email})` : `${order.email}, as a guest`}.`}
         actions={<>
-          {canRefund && <Button variant="outlined" onClick={() => setDialog('refund')}>Refund</Button>}
+          {cashDue && !cancelled && <Button variant="contained" onClick={() => { cashState.reset(); setDialog('cash'); }}>Record cash received</Button>}
+          {canRefund && <Button variant="outlined" onClick={() => setDialog('refund')}>{order.paymentMethod === 'CASH_ON_DELIVERY' ? 'Record refund' : 'Refund'}</Button>}
           {canCancel && <Button variant="outlined" color="error" onClick={() => setDialog('cancel')}>Cancel order</Button>}
         </>}
       />
+      {cashDue && !cancelled && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Cash on delivery: the courier collects {money(order.total, order.currency)} from {order.shippingAddress.firstName} ({order.shippingAddress.phoneNumber}).
+          Record the cash once you have it; the order then counts in sales.
+        </Alert>
+      )}
       {order.stockStatus === 'SHORTAGE' && (
         <Alert severity="warning" sx={{ mb: 2 }}>Some items were out of stock when this order was paid. Check stock before shipping.</Alert>
       )}
-      {order.stockStatus === 'NOT_RESERVED' && paid && !cancelled && (
+      {order.stockStatus === 'NOT_RESERVED' && (paid || cashDue) && !cancelled && (
         <Alert severity="info" sx={{ mb: 2 }}>Stock for this order has not been taken yet; the store retries every minute.</Alert>
       )}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 340px' }, gap: 3, alignItems: 'start' }}>
@@ -177,7 +198,7 @@ export default function AdminOrderDetailPage() {
             <Typography variant="h4" component="h2" sx={{ mb: 2 }}>Fulfilment</Typography>
             {canFulfil ? <FulfillmentForm order={order} onDone={showToast} /> : (
               <Typography sx={{ color: 'text.secondary' }}>
-                {cancelled ? `Cancelled ${dateTime(order.cancelledAt)}.` : 'Only paid orders can be shipped.'}
+                {cancelled ? `Cancelled ${dateTime(order.cancelledAt)}.` : 'Only paid or cash on delivery orders can be shipped.'}
               </Typography>
             )}
             {order.shippedAt && <Typography variant="body2" sx={{ color: 'text.secondary', mt: 2 }}>Shipped {dateTime(order.shippedAt)}</Typography>}
@@ -208,6 +229,12 @@ export default function AdminOrderDetailPage() {
       </Box>
       {dialog === 'refund' && <RefundDialog order={order} onClose={() => setDialog(null)} onDone={done} />}
       {dialog === 'cancel' && <CancelDialog order={order} onClose={() => setDialog(null)} onDone={done} />}
+      <ConfirmDialog open={dialog === 'cash'} title={`Record ${money(order.total, order.currency)} received?`}
+        confirmLabel="Record cash" destructive={false} busy={cashState.isLoading}
+        onConfirm={confirmCash} onClose={() => setDialog(null)}>
+        Order #{order.orderId} is marked paid and delivered, and counts in today's sales.
+        {cashState.error && <Alert severity="error" sx={{ mt: 2 }}>{errorMessage(cashState.error)}</Alert>}
+      </ConfirmDialog>
       {toast}
     </>
   );

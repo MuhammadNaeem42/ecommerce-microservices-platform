@@ -31,7 +31,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         // checkout works for guests as well as signed-in customers
-                        .requestMatchers(HttpMethod.GET, "/payment/config", "/actuator/health").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/payment/config", "/actuator/health", "/recommendations/**").permitAll()
+                        // cash on delivery holds stock without payment, so it is tied to an account
+                        .requestMatchers(HttpMethod.POST, "/payment/cash-on-delivery").authenticated()
                         .requestMatchers(HttpMethod.POST, "/payment/intent", "/payment/confirm", "/payment/webhook").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers("/orders/**", "/orders").authenticated()

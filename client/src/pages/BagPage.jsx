@@ -16,7 +16,19 @@ import { useLookupProductsQuery } from '../api/catalogApi';
 import { MAX_PER_PRODUCT, removeFromBag, selectBagItems, selectBagSubtotal, setQuantity, syncWithCatalog } from '../app/bagSlice';
 import EmptyState from '../components/EmptyState';
 import ProductImage from '../components/ProductImage';
+import ProductShelf from '../components/ProductShelf';
+import { useRecentlyViewed, useRecommended } from '../hooks/useRecommendations';
 import { money } from '../utils/format';
+
+function BagSuggestions({ ids }) {
+  const recommended = useRecommended(ids, { exclude: ids, limit: 4 });
+  return <ProductShelf title="You might also like" products={recommended.ready ? recommended.products : []} />;
+}
+
+function RecentlyViewedShelf() {
+  const recent = useRecentlyViewed({ limit: 4 });
+  return <ProductShelf title="Recently viewed" products={recent.products} />;
+}
 
 export default function BagPage() {
   const dispatch = useDispatch();
@@ -36,6 +48,7 @@ export default function BagPage() {
           action={<Button variant="contained" size="large" component={RouterLink} to="/products">Browse products</Button>}>
           Items you add to your bag are saved on this device.
         </EmptyState>
+        <RecentlyViewedShelf />
       </Container>
     );
   }
@@ -96,6 +109,7 @@ export default function BagPage() {
           </Button>
         </Paper>
       </Box>
+      <BagSuggestions ids={ids} />
     </Container>
   );
 }

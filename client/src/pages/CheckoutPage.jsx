@@ -18,7 +18,9 @@ import Skeleton from '@mui/material/Skeleton';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import LockOutlined from '@mui/icons-material/LockOutlined';
-import { useConfirmPaymentMutation, useCreatePaymentIntentMutation, useGetPaymentConfigQuery } from '../api/paymentApi';
+import {
+  useConfirmPaymentMutation, useCreatePaymentIntentMutation, useGetPaymentConfigQuery, usePlaceCashOrderMutation,
+} from '../api/paymentApi';
 import { errorMessage, fieldErrors } from '../api/api';
 import { selectUser } from '../app/authSlice';
 import { clearBag, selectBagItems, selectBagSubtotal } from '../app/bagSlice';
@@ -48,7 +50,21 @@ const RULES = {
   zipCode: { pattern: { value: /^\d{5}(-\d{4})?$/, message: 'Enter a valid ZIP code' } },
 };
 
-function CheckoutForm({ config, items, subtotal }) {
+const optionSx = (selected) => ({
+  border: 1, borderColor: selected ? palette.ink : 'divider', borderRadius: 1, mx: 0, mb: 1, pr: 2, alignItems: 'flex-start', py: 0.75,
+  '& .MuiFormControlLabel-label': { flex: 1, display: 'flex', justifyContent: 'space-between', gap: 2, pt: 1 },
+});
+
+function OptionText({ title, detail }) {
+  return (
+    <span>
+      <Box component="span" sx={{ display: 'block', fontWeight: 600 }}>{title}</Box>
+      {detail && <Box component="span" sx={{ display: 'block', color: 'text.secondary', fontSize: '0.875rem' }}>{detail}</Box>}
+    </span>
+  );
+}
+
+function CheckoutForm({ config, items, subtotal, onPlaced }) {
   const stripe = useStripe();
   const elements = useElements();
   const navigate = useNavigate();
@@ -56,6 +72,10 @@ function CheckoutForm({ config, items, subtotal }) {
   const user = useSelector(selectUser);
   const [createIntent] = useCreatePaymentIntentMutation();
   const [confirmPayment] = useConfirmPaymentMutation();
+  const [placeCashOrder] = usePlaceCashOrderMutation();
+  const cardEnabled = config.enabled;
+  const cod = config.cashOnDelivery;
+  const codEnabled = Boolean(cod?.enabled);
   const pending = useRef(null);
   const [cardComplete, setCardComplete] = useState(false);
   const [cardError, setCardError] = useState(null);
@@ -67,14 +87,46 @@ function CheckoutForm({ config, items, subtotal }) {
       firstName: user?.firstName ?? '', lastName: user?.lastName ?? '', email: user?.email ?? '', phoneNumber: '',
       addressLine1: '', addressLine2: '', city: '', stateCode: '', zipCode: '',
       shippingOption: config.shippingOptions[0]?.id ?? '',
+      paymentMethod: cardEnabled ? 'CARD' : 'CASH_ON_DELIVERY',
     },
   });
   const shippingId = useWatch({ control, name: 'shippingOption' });
+  const method = useWatch({ control, name: 'paymentMethod' });
   const shipping = config.shippingOptions.find((o) => o.id === shippingId);
-  const total = subtotal + Number(shipping?.price ?? 0);
+  const codFee = Number(cod?.fee ?? 0);
+  const cash = method === 'CASH_ON_DELIVERY';
+  const total = subtotal + Number(shipping?.price ?? 0) + (cash ? codFee : 0);
+  const codTotal = subtotal + Number(shipping?.price ?? 0) + codFee;
+  const overCodLimit = cod?.maxOrderTotal != null && codTotal > Number(cod.maxOrderTotal) + 0.001;
+  const codBlocked = !user ? 'Sign in to pay with cash on delivery.'
+    : overCodLimit ? `Available for orders up to ${money(cod.maxOrderTotal, config.currency)}.` : null;
 
-  const onSubmit = async ({ shippingOption, ...address }) => {
-    if (!stripe || !elements) return;
+  /** Puts server field errors on the form; returns true when they explain the failure. */
+  const showErrors = (error, address) => {
+    let mapped = false;
+    Object.entries(fieldErrors(error)).forEach(([field, message]) => {
+      const name = field.replace(/^shippingAddress\./, '');
+      if (name in address || name === 'shippingOption') {
+        setError(name, { message });
+        mapped = true;
+      }
+    });
+    if (!mapped || error.status !== 400) setFormError(errorMessage(error));
+  };
+
+  const placeCash = async (request, address) => {
+    const result = await placeCashOrder({ ...request, expectedTotal: Number(total.toFixed(2)) });
+    if (result.error) {
+      showErrors(result.error, address);
+      return;
+    }
+    onPlaced();
+    await navigate('/order-confirmation', { replace: true, state: { order: result.data, orderId: result.data.orderId } });
+    dispatch(clearBag());
+  };
+
+  const onSubmit = async ({ shippingOption, paymentMethod, ...address }) => {
+    if (paymentMethod === 'CARD' && (!stripe || !elements)) return;
     setFormError(null);
     setBusy(true);
     try {
@@ -83,21 +135,16 @@ function CheckoutForm({ config, items, subtotal }) {
         shippingOption,
         shippingAddress: { ...address, addressLine2: address.addressLine2 || null },
       };
+      if (paymentMethod === 'CASH_ON_DELIVERY') {
+        await placeCash(request, address);
+        return;
+      }
       const key = JSON.stringify(request);
       // Reuse the open PaymentIntent while nothing changed, so a declined card can simply be retried.
       if (pending.current?.key !== key) {
         const result = await createIntent(request);
         if (result.error) {
-          const fields = fieldErrors(result.error);
-          let mapped = false;
-          Object.entries(fields).forEach(([field, message]) => {
-            const name = field.replace(/^shippingAddress\./, '');
-            if (name in address || name === 'shippingOption') {
-              setError(name, { message });
-              mapped = true;
-            }
-          });
-          if (!mapped || result.error.status !== 400) setFormError(errorMessage(result.error));
+          showErrors(result.error, address);
           return;
         }
         pending.current = { key, ...result.data };
@@ -130,7 +177,8 @@ function CheckoutForm({ config, items, subtotal }) {
 
       const confirmed = await confirmPayment({ orderId, paymentIntentId });
       pending.current = null;
-      navigate('/order-confirmation', { replace: true, state: { order: confirmed.data ?? null, orderId } });
+      onPlaced();
+      await navigate('/order-confirmation', { replace: true, state: { order: confirmed.data ?? null, orderId } });
       dispatch(clearBag());
     } finally {
       setBusy(false);
@@ -187,16 +235,42 @@ function CheckoutForm({ config, items, subtotal }) {
           )} />
 
         <Typography variant="h3" component="h2" sx={{ mt: 5, mb: 1.5 }}>Payment</Typography>
-        <Box sx={{ border: 1, borderColor: cardError ? 'error.main' : 'divider', borderRadius: 1, p: 1.75, bgcolor: '#FFFFFF' }}>
-          <CardElement
-            options={{ hidePostalCode: true, style: { base: { fontSize: '16px', color: palette.ink, fontFamily: 'Manrope, system-ui, sans-serif', '::placeholder': { color: palette.muted } } } }}
-            onChange={(e) => { setCardComplete(e.complete); setCardError(e.error?.message ?? null); }}
-          />
-        </Box>
-        {cardError && <Typography role="alert" variant="body2" sx={{ color: 'error.main', mt: 1 }}>{cardError}</Typography>}
-        <Typography variant="body2" sx={{ mt: 1.5, color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.75 }}>
-          <LockOutlined sx={{ fontSize: 16 }} /> Card details go straight to Stripe and never touch this store's servers.
-        </Typography>
+        <Controller name="paymentMethod" control={control}
+          render={({ field }) => (
+            <RadioGroup {...field} aria-label="Payment method">
+              {cardEnabled && (
+                <FormControlLabel value="CARD" control={<Radio />} sx={optionSx(field.value === 'CARD')}
+                  label={<OptionText title="Card" detail="Pay now with a debit or credit card." />} />
+              )}
+              {codEnabled && (
+                <FormControlLabel value="CASH_ON_DELIVERY" control={<Radio />} disabled={Boolean(codBlocked)}
+                  sx={optionSx(field.value === 'CASH_ON_DELIVERY')}
+                  label={<>
+                    <OptionText title="Cash on delivery" detail={codBlocked ?? 'Pay the courier in cash when your order arrives.'} />
+                    <strong>{codFee > 0 ? `+${money(codFee, config.currency)}` : 'No fee'}</strong>
+                  </>} />
+              )}
+            </RadioGroup>
+          )} />
+        {codEnabled && !user && (
+          <Button component={RouterLink} to="/signin" state={{ from: '/checkout' }} variant="outlined" sx={{ mb: 1 }}>
+            Sign in to pay on delivery
+          </Button>
+        )}
+        {cardEnabled && (
+          <Box sx={{ display: cash ? 'none' : 'block', mt: 1 }}>
+            <Box sx={{ border: 1, borderColor: cardError ? 'error.main' : 'divider', borderRadius: 1, p: 1.75, bgcolor: '#FFFFFF' }}>
+              <CardElement
+                options={{ hidePostalCode: true, style: { base: { fontSize: '16px', color: palette.ink, fontFamily: 'Manrope, system-ui, sans-serif', '::placeholder': { color: palette.muted } } } }}
+                onChange={(e) => { setCardComplete(e.complete); setCardError(e.error?.message ?? null); }}
+              />
+            </Box>
+            {cardError && <Typography role="alert" variant="body2" sx={{ color: 'error.main', mt: 1 }}>{cardError}</Typography>}
+            <Typography variant="body2" sx={{ mt: 1.5, color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.75 }}>
+              <LockOutlined sx={{ fontSize: 16 }} /> Card details go straight to Stripe and never touch this store's servers.
+            </Typography>
+          </Box>
+        )}
       </Box>
 
       <Paper variant="outlined" sx={{ p: 3, position: { md: 'sticky' }, top: { md: 140 } }}>
@@ -218,13 +292,28 @@ function CheckoutForm({ config, items, subtotal }) {
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
             <span>Delivery</span><span>{Number(shipping?.price ?? 0) === 0 ? 'Free' : money(shipping.price, config.currency)}</span>
           </Box>
+          {cash && codFee > 0 && (
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}><span>Cash on delivery fee</span><span>{money(codFee, config.currency)}</span></Box>
+          )}
           <Box sx={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: '1.125rem' }}><span>Total</span><span>{money(total, config.currency)}</span></Box>
         </Box>
         {formError && <Alert severity="error" sx={{ mt: 2 }} action={<Button color="inherit" size="small" component={RouterLink} to="/bag">Bag</Button>}>{formError}</Alert>}
-        <Button type="submit" variant="contained" size="large" fullWidth sx={{ mt: 3 }} disabled={!stripe || busy || !cardComplete}
-          startIcon={busy ? <CircularProgress size={18} color="inherit" /> : null}>
-          {busy ? 'Paying…' : `Pay ${money(total, config.currency)}`}
-        </Button>
+        {cash ? (
+          <>
+            <Button type="submit" variant="contained" size="large" fullWidth sx={{ mt: 3 }} disabled={busy || Boolean(codBlocked)}
+              startIcon={busy ? <CircularProgress size={18} color="inherit" /> : null}>
+              {busy ? 'Placing order…' : 'Place order'}
+            </Button>
+            <Typography variant="body2" sx={{ mt: 1.5, color: 'text.secondary', textAlign: 'center' }}>
+              {codBlocked ?? `You pay ${money(total, config.currency)} in cash when it arrives.`}
+            </Typography>
+          </>
+        ) : (
+          <Button type="submit" variant="contained" size="large" fullWidth sx={{ mt: 3 }} disabled={!stripe || busy || !cardComplete}
+            startIcon={busy ? <CircularProgress size={18} color="inherit" /> : null}>
+            {busy ? 'Paying…' : `Pay ${money(total, config.currency)}`}
+          </Button>
+        )}
       </Paper>
     </Box>
   );
@@ -235,7 +324,12 @@ export default function CheckoutPage() {
   const subtotal = useSelector(selectBagSubtotal);
   const { data: config, isLoading, error } = useGetPaymentConfigQuery();
   const stripePromise = useMemo(() => (config?.enabled ? stripeFor(config.publishableKey) : null), [config]);
+  const canPay = config && (config.enabled || config.cashOnDelivery?.enabled);
+  // Set once an order is placed: the bag is emptied on the way to the confirmation page, and that must not
+  // bounce the shopper to the empty bag instead.
+  const [placed, setPlaced] = useState(false);
 
+  if (placed) return null;
   if (items.length === 0 || items.some((i) => !i.available)) return <Navigate to="/bag" replace />;
 
   return (
@@ -243,12 +337,13 @@ export default function CheckoutPage() {
       <Typography variant="h1" sx={{ mb: 4, fontSize: { xs: '2rem', md: '2.5rem' } }}>Checkout</Typography>
       {isLoading && <Skeleton variant="rectangular" height={420} />}
       {error && <Alert severity="error">{errorMessage(error)}</Alert>}
-      {config && !config.enabled && (
-        <Alert severity="info">Card payments are not set up on this store yet, so orders cannot be placed. Your bag is saved.</Alert>
+      {config && !canPay && (
+        <Alert severity="info">Payments are not set up on this store yet, so orders cannot be placed. Your bag is saved.</Alert>
       )}
-      {stripePromise && (
+      {canPay && (
+        // Elements accepts no Stripe instance, which is the case when only cash on delivery is offered.
         <Elements stripe={stripePromise}>
-          <CheckoutForm config={config} items={items} subtotal={subtotal} />
+          <CheckoutForm config={config} items={items} subtotal={subtotal} onPlaced={() => setPlaced(true)} />
         </Elements>
       )}
     </Container>

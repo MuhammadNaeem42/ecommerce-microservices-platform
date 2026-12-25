@@ -1,6 +1,8 @@
 package com.ujjaval.ecommerce.paymentservice.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -21,15 +23,26 @@ public class CustomerOrder {
     @Version
     private long version;
 
+    // Statuses are stored as VARCHAR, not a native MySQL ENUM, so new values (CASH_DUE) can be added later;
+    // Hibernate's schema update converts columns created as ENUM by older versions.
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "status", nullable = false, length = 30)
     private PaymentStatus paymentStatus;
 
+    /** Null on orders placed before cash on delivery existed; those were all card orders. */
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
+    @Column(length = 30)
+    private PaymentMethod paymentMethod;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(length = 30)
     private FulfillmentStatus fulfillmentStatus;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(length = 30)
     private StockStatus stockStatus;
 
@@ -58,6 +71,8 @@ public class CustomerOrder {
 
     private long subtotalCents;
     private long deliveryChargeCents;
+    /** Cash on delivery handling fee; null on older orders. */
+    private Long paymentFeeCents;
     private long totalCents;
     /** Sum of successful and pending refunds; Stripe webhooks keep it in step with the dashboard. */
     private long refundedCents;
@@ -126,6 +141,9 @@ public class CustomerOrder {
     public Long getId() { return id; }
     public PaymentStatus getPaymentStatus() { return paymentStatus; }
     public void setPaymentStatus(PaymentStatus paymentStatus) { this.paymentStatus = paymentStatus; }
+    public PaymentMethod getPaymentMethod() { return paymentMethod == null ? PaymentMethod.CARD : paymentMethod; }
+    public void setPaymentMethod(PaymentMethod paymentMethod) { this.paymentMethod = paymentMethod; }
+    public boolean isCashOnDelivery() { return getPaymentMethod() == PaymentMethod.CASH_ON_DELIVERY; }
     public FulfillmentStatus getFulfillmentStatus() { return fulfillmentStatus == null ? FulfillmentStatus.UNFULFILLED : fulfillmentStatus; }
     public void setFulfillmentStatus(FulfillmentStatus fulfillmentStatus) { this.fulfillmentStatus = fulfillmentStatus; }
     public StockStatus getStockStatus() { return stockStatus == null ? StockStatus.NOT_RESERVED : stockStatus; }
@@ -158,6 +176,8 @@ public class CustomerOrder {
     public void setSubtotalCents(long subtotalCents) { this.subtotalCents = subtotalCents; }
     public long getDeliveryChargeCents() { return deliveryChargeCents; }
     public void setDeliveryChargeCents(long deliveryChargeCents) { this.deliveryChargeCents = deliveryChargeCents; }
+    public long getPaymentFeeCents() { return paymentFeeCents == null ? 0 : paymentFeeCents; }
+    public void setPaymentFeeCents(long paymentFeeCents) { this.paymentFeeCents = paymentFeeCents; }
     public long getTotalCents() { return totalCents; }
     public void setTotalCents(long totalCents) { this.totalCents = totalCents; }
     public long getRefundedCents() { return refundedCents; }

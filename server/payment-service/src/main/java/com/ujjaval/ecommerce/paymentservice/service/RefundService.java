@@ -13,7 +13,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Refunds through Stripe. The refund row is saved before Stripe is called and its id is the idempotency
- * key, so a retried request can never refund twice.
+ * key, so a retried request can never refund twice. Cash on delivery orders cannot go back through Stripe:
+ * the store pays those back itself (cash or bank transfer) and the refund here only records it.
  */
 @Service
 public class RefundService {
@@ -36,7 +37,7 @@ public class RefundService {
         OrderRefund pending = tx.execute(status -> {
             CustomerOrder order = orders.findById(orderId)
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found."));
-            if (!order.getPaymentStatus().isPaid() || order.getPaymentIntentId() == null) {
+            if (!order.getPaymentStatus().isPaid() || (order.getPaymentIntentId() == null && !order.isCashOnDelivery())) {
                 throw new ApiException(HttpStatus.CONFLICT, "Only paid orders can be refunded.");
             }
             long refundable = order.refundableCents();
@@ -50,6 +51,17 @@ public class RefundService {
             }
             return refunds.save(new OrderRefund(order, amount, blankToNull(reason), actor));
         });
+
+        if (orders.findById(orderId).orElseThrow().isCashOnDelivery()) {
+            tx.executeWithoutResult(status -> {
+                OrderRefund refund = refunds.findById(pending.getId()).orElseThrow();
+                CustomerOrder order = orders.findById(orderId).orElseThrow();
+                refund.setStatus(OrderRefund.Status.SUCCEEDED);
+                order.setRefundedCents(Math.min(order.getTotalCents(), order.getRefundedCents() + refund.getAmountCents()));
+                PaymentSync.updateRefundStatus(order);
+            });
+            return pending.getAmountCents();
+        }
 
         RefundDetails result;
         try {

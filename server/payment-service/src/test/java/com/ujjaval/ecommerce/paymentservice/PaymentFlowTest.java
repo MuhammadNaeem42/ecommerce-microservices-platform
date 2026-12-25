@@ -68,7 +68,8 @@ class PaymentFlowTest {
         when(catalog.lookup(anyCollection())).thenReturn(Map.of(
                 1L, new CatalogProduct(1L, "Linen Dress", new BigDecimal("40.00"), "/images/a.jpg", "Acme", 5, true),
                 2L, new CatalogProduct(2L, "Oxford Shirt", new BigDecimal("25.50"), "/images/b.jpg", "Zen", 1, true),
-                3L, new CatalogProduct(3L, "Old Coat", new BigDecimal("90.00"), null, "Acme", 9, false)));
+                3L, new CatalogProduct(3L, "Old Coat", new BigDecimal("90.00"), null, "Acme", 9, false),
+                4L, new CatalogProduct(4L, "Wool Scarf", new BigDecimal("15.00"), "/images/d.jpg", "Zen", 20, true)));
         when(catalog.reserve(anyString(), anyList())).thenReturn(ReserveOutcome.RESERVED);
         when(catalog.release(anyString())).thenReturn(true);
         when(gateway.createPaymentIntent(any())).thenAnswer(inv -> {
@@ -108,6 +109,14 @@ class PaymentFlowTest {
         return ((Number) JsonPath.read(body, "$.orderId")).longValue();
     }
 
+    /** Places a cash on delivery order and returns its id. */
+    private long cashOrder(String token, String items) throws Exception {
+        String body = as(token, post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":%s,"shippingOption":"STANDARD","shippingAddress":%s}""".formatted(items, ADDRESS)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$.orderId")).longValue();
+    }
+
     private void pay(long orderId, String status, String error) throws Exception {
         CustomerOrder o = orders.findById(orderId).orElseThrow();
         when(gateway.retrievePaymentIntent("pi_" + orderId))
@@ -124,7 +133,10 @@ class PaymentFlowTest {
                 .andExpect(jsonPath("$.enabled").value(true))
                 .andExpect(jsonPath("$.publishableKey").value("pk_test_unit"))
                 .andExpect(jsonPath("$.shippingOptions", hasSize(3)))
-                .andExpect(jsonPath("$.shippingOptions[1].price").value(10.0));
+                .andExpect(jsonPath("$.shippingOptions[1].price").value(10.0))
+                .andExpect(jsonPath("$.cashOnDelivery.enabled").value(true))
+                .andExpect(jsonPath("$.cashOnDelivery.fee").value(2.5))
+                .andExpect(jsonPath("$.cashOnDelivery.maxOrderTotal").value(200.0));
     }
 
     @Test
@@ -354,5 +366,172 @@ class PaymentFlowTest {
         assertThat(order.getPaymentStatus().name()).isEqualTo("PARTIALLY_REFUNDED");
 
         mvc.perform(post("/payment/webhook").content("payload")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void cashOnDeliveryWorksWithoutStripeAndTakesStockAtOnce() throws Exception {
+        when(gateway.isConfigured()).thenReturn(false);
+        String jane = token("jane", "USER");
+
+        // guests have to sign in: the order holds stock before anyone pays
+        mvc.perform(post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"items":[{"productId":1,"quantity":1}],"shippingOption":"STANDARD","shippingAddress":%s}""".formatted(ADDRESS)))
+                .andExpect(status().isUnauthorized());
+
+        String body = as(jane, post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"items":[{"productId":1,"quantity":2}],"shippingOption":"PREMIUM","shippingAddress":%s}""".formatted(ADDRESS)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.paymentStatus").value("CASH_DUE"))
+                .andExpect(jsonPath("$.paymentMethod").value("CASH_ON_DELIVERY"))
+                .andExpect(jsonPath("$.stockStatus").value("RESERVED"))
+                .andExpect(jsonPath("$.subtotal").value(80.0))
+                .andExpect(jsonPath("$.deliveryCharge").value(10.0))
+                .andExpect(jsonPath("$.paymentFee").value(2.5))
+                .andExpect(jsonPath("$.total").value(92.5))
+                .andExpect(jsonPath("$.cancellable").value(true))
+                .andReturn().getResponse().getContentAsString();
+        long id = ((Number) JsonPath.read(body, "$.orderId")).longValue();
+        verify(catalog).reserve(eq("order-" + id), argThat(lines -> lines.getFirst().quantity() == 2));
+
+        // the customer saw another total: nothing is placed
+        as(jane, post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"items":[{"productId":4,"quantity":1}],"shippingOption":"STANDARD","shippingAddress":%s,
+                         "expectedTotal":14.00}""".formatted(ADDRESS)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Prices changed since you added these items. The total is now 17.50 USD. Check your bag, then place the order again."));
+        assertThat(orders.count()).isEqualTo(1);
+        verify(gateway, never()).createPaymentIntent(any());
+
+        as(jane, get("/orders")).andExpect(jsonPath("$[0].orderId").value(id));
+        as(token("boss", "ADMIN"), get("/admin/orders")).andExpect(jsonPath("$.items[0].paymentMethod").value("CASH_ON_DELIVERY"));
+
+        // over the cap, and then too many unpaid cash orders on the way
+        as(jane, post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"items":[{"productId":1,"quantity":5}],"shippingOption":"STANDARD","shippingAddress":%s}""".formatted(ADDRESS)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Cash on delivery is available for orders up to 200.00 USD. Pay by card instead."));
+        cashOrder(jane, "[{\"productId\":4,\"quantity\":1}]");
+        as(jane, post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"items":[{"productId":4,"quantity":1}],"shippingOption":"STANDARD","shippingAddress":%s}""".formatted(ADDRESS)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("You already have 2 cash on delivery orders on the way. Pay by card, or wait until one is delivered."));
+    }
+
+    @Test
+    void cashOrderIsDroppedWhenAnItemSellsOutDuringCheckout() throws Exception {
+        when(catalog.reserve(anyString(), anyList())).thenReturn(ReserveOutcome.SHORTAGE);
+        as(token("jane", "USER"), post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"items":[{"productId":1,"quantity":1}],"shippingOption":"STANDARD","shippingAddress":%s}""".formatted(ADDRESS)))
+                .andExpect(status().isConflict());
+        assertThat(orders.count()).isZero();
+    }
+
+    @Test
+    void adminShipsACashOrderAndRecordsTheCash() throws Exception {
+        String admin = token("boss", "ADMIN");
+        long id = cashOrder(token("jane", "USER"), "[{\"productId\":1,\"quantity\":1}]"); // 40 + 0 + 2.50
+
+        as(admin, get("/admin/stats").param("days", "7"))
+                .andExpect(jsonPath("$.orders").value(0))
+                .andExpect(jsonPath("$.awaitingFulfillment").value(1))
+                .andExpect(jsonPath("$.cashDueOrders").value(1))
+                .andExpect(jsonPath("$.cashDue").value(42.5));
+
+        as(admin, patch("/admin/orders/" + id + "/fulfillment").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"SHIPPED\",\"carrier\":\"TCS\"}"))
+                .andExpect(jsonPath("$.fulfillmentStatus").value("SHIPPED"))
+                .andExpect(jsonPath("$.paymentStatus").value("CASH_DUE"));
+        as(admin, post("/admin/orders/" + id + "/cash-received"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value("PAID"))
+                .andExpect(jsonPath("$.fulfillmentStatus").value("DELIVERED"))
+                .andExpect(jsonPath("$.paidAt").isString())
+                .andExpect(jsonPath("$.deliveredAt").isString());
+        as(admin, post("/admin/orders/" + id + "/cash-received")).andExpect(status().isConflict());
+
+        as(admin, get("/admin/stats").param("days", "7"))
+                .andExpect(jsonPath("$.orders").value(1))
+                .andExpect(jsonPath("$.grossSales").value(42.5))
+                .andExpect(jsonPath("$.cashDueOrders").value(0));
+
+        // a cash order cannot be refunded through Stripe; the refund the store paid out is recorded instead
+        as(admin, post("/admin/orders/" + id + "/refunds").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":10,\"reason\":\"Paid back by bank transfer\"}"))
+                .andExpect(jsonPath("$.paymentStatus").value("PARTIALLY_REFUNDED"))
+                .andExpect(jsonPath("$.refunds[0].status").value("SUCCEEDED"));
+        verify(gateway, never()).createRefund(anyString(), anyLong(), anyString(), any());
+
+        // card orders have nothing to record
+        long card = checkout(null, "[{\"productId\":4,\"quantity\":1}]", "STANDARD");
+        pay(card, "succeeded", null);
+        as(admin, post("/admin/orders/" + card + "/cash-received")).andExpect(status().isConflict());
+    }
+
+    @Test
+    void cashOrderRefusedAtTheDoorIsCancelledAndRestocked() throws Exception {
+        String admin = token("boss", "ADMIN");
+        long id = cashOrder(token("jane", "USER"), "[{\"productId\":2,\"quantity\":1}]");
+        as(admin, patch("/admin/orders/" + id + "/fulfillment").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"SHIPPED\"}")).andExpect(status().isOk());
+
+        as(admin, post("/admin/orders/" + id + "/cancel").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"Refused at delivery\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fulfillmentStatus").value("CANCELLED"))
+                .andExpect(jsonPath("$.paymentStatus").value("CASH_DUE"))
+                .andExpect(jsonPath("$.stockStatus").value("RELEASED"));
+        verify(catalog).release("order-" + id);
+        verify(gateway, never()).createRefund(anyString(), anyLong(), anyString(), any());
+
+        as(admin, get("/admin/stats").param("days", "7")).andExpect(jsonPath("$.cashDueOrders").value(0));
+    }
+
+    @Test
+    void customersCanCancelTheirOwnOrdersUntilTheyArePrepared() throws Exception {
+        String jane = token("jane", "USER");
+        long card = checkout(jane, "[{\"productId\":1,\"quantity\":1}]", "STANDARD");
+        pay(card, "succeeded", null);
+        long cash = cashOrder(jane, "[{\"productId\":4,\"quantity\":1}]");
+
+        as(token("bob", "USER"), post("/orders/" + card + "/cancel")).andExpect(status().isNotFound());
+        mvc.perform(post("/orders/" + card + "/cancel")).andExpect(status().isUnauthorized());
+
+        as(jane, post("/orders/" + card + "/cancel"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fulfillmentStatus").value("CANCELLED"))
+                .andExpect(jsonPath("$.paymentStatus").value("REFUNDED"))
+                .andExpect(jsonPath("$.cancelReason").value("Cancelled by the customer"))
+                .andExpect(jsonPath("$.cancellable").value(false));
+        verify(gateway).createRefund(eq("pi_" + card), eq(4000L), anyString(), eq("Cancelled by the customer"));
+
+        as(token("boss", "ADMIN"), patch("/admin/orders/" + cash + "/fulfillment").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"PROCESSING\"}")).andExpect(status().isOk());
+        as(jane, get("/orders/" + cash)).andExpect(jsonPath("$.cancellable").value(false));
+        as(jane, post("/orders/" + cash + "/cancel")).andExpect(status().isConflict());
+    }
+
+    @Test
+    void boughtTogetherComesFromPlacedOrdersOnly() throws Exception {
+        String jane = token("jane", "USER");
+        long a = checkout(null, "[{\"productId\":1,\"quantity\":1},{\"productId\":2,\"quantity\":1}]", "STANDARD");
+        long b = checkout(null, "[{\"productId\":1,\"quantity\":1},{\"productId\":4,\"quantity\":1}]", "STANDARD");
+        pay(a, "succeeded", null);
+        pay(b, "succeeded", null);
+        cashOrder(jane, "[{\"productId\":1,\"quantity\":1},{\"productId\":2,\"quantity\":1}]");
+        // an abandoned checkout and a cancelled order do not count
+        checkout(null, "[{\"productId\":1,\"quantity\":1},{\"productId\":4,\"quantity\":1}]", "STANDARD");
+        long cancelled = cashOrder(token("bob", "USER"), "[{\"productId\":4,\"quantity\":2},{\"productId\":1,\"quantity\":1}]");
+        as(token("bob", "USER"), post("/orders/" + cancelled + "/cancel")).andExpect(status().isOk());
+
+        mvc.perform(get("/recommendations/bought-together").param("productIds", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0]").value(2))
+                .andExpect(jsonPath("$[1]").value(4));
+        mvc.perform(get("/recommendations/bought-together").param("productIds", "1,2"))
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0]").value(4));
+        mvc.perform(get("/recommendations/bought-together").param("productIds", "abc"))
+                .andExpect(jsonPath("$", hasSize(0)));
     }
 }

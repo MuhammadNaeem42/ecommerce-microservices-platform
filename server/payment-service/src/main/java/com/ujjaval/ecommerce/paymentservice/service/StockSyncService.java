@@ -21,15 +21,18 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Takes stock from the catalog once an order is paid. If the catalog cannot be reached the order stays
- * NOT_RESERVED and is retried every minute. If an item sold out in the meantime, the order is cancelled
- * and refunded in full automatically.
+ * Takes stock from the catalog once an order is paid (card) or placed (cash on delivery). If the catalog
+ * cannot be reached the order stays NOT_RESERVED and is retried every minute. If an item sold out in the
+ * meantime, the order is cancelled, and a card payment is refunded in full automatically.
  */
 @Service
 public class StockSyncService {
 
     static final String SOLD_OUT_REASON =
             "An item in this order sold out before the payment completed. The full amount has been refunded.";
+    static final String SOLD_OUT_CASH_REASON =
+            "An item in this order sold out before we could set it aside. Nothing is due for this order.";
+    private static final List<PaymentStatus> HOLDS_STOCK = List.of(PaymentStatus.PAID, PaymentStatus.CASH_DUE);
 
     private static final Logger log = LoggerFactory.getLogger(StockSyncService.class);
 
@@ -50,7 +53,7 @@ public class StockSyncService {
         record Pending(String ref, List<StockLine> lines) {
         }
         Pending pending = tx.execute(status -> orders.findById(orderId)
-                .filter(o -> o.getPaymentStatus() == PaymentStatus.PAID)
+                .filter(o -> HOLDS_STOCK.contains(o.getPaymentStatus()))
                 .filter(o -> o.getStockStatus() == StockStatus.NOT_RESERVED)
                 .filter(o -> o.getFulfillmentStatus() != FulfillmentStatus.CANCELLED)
                 .map(o -> new Pending(o.stockReference(), o.getItems().stream()
@@ -65,12 +68,16 @@ public class StockSyncService {
             case RESERVED -> tx.executeWithoutResult(s -> orders.findById(orderId)
                     .ifPresent(o -> o.setStockStatus(StockStatus.RESERVED)));
             case SHORTAGE -> {
-                tx.executeWithoutResult(s -> orders.findById(orderId).ifPresent(o -> {
+                boolean paid = Boolean.TRUE.equals(tx.execute(s -> orders.findById(orderId).map(o -> {
                     o.setStockStatus(StockStatus.SHORTAGE);
                     o.setFulfillmentStatus(FulfillmentStatus.CANCELLED);
-                    o.setCancelReason(SOLD_OUT_REASON);
+                    o.setCancelReason(o.getPaymentStatus().isPaid() ? SOLD_OUT_REASON : SOLD_OUT_CASH_REASON);
                     o.setCancelledAt(Instant.now());
-                }));
+                    return o.getPaymentStatus().isPaid();
+                }).orElse(false)));
+                if (!paid) {
+                    return;
+                }
                 try {
                     refunds.refund(orderId, null, "Sold out", "system");
                 } catch (ApiException e) {
@@ -86,7 +93,7 @@ public class StockSyncService {
 
     @Scheduled(fixedDelayString = "${stock.retry-interval-ms:60000}", initialDelayString = "${stock.retry-interval-ms:60000}")
     public void retryPending() {
-        List<Long> ids = orders.findIdsAwaitingStock(PaymentStatus.PAID, StockStatus.NOT_RESERVED,
+        List<Long> ids = orders.findIdsAwaitingStock(HOLDS_STOCK, StockStatus.NOT_RESERVED,
                 Instant.now().minus(Duration.ofSeconds(30)), PageRequest.of(0, 50));
         ids.forEach(id -> {
             try {

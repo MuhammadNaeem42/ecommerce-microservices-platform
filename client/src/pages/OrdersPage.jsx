@@ -12,6 +12,7 @@ import ExpandMore from '@mui/icons-material/ExpandMore';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import { useGetMyOrderQuery, useGetMyOrdersQuery } from '../api/paymentApi';
 import { errorMessage } from '../api/api';
+import CancelOrderButton from '../components/CancelOrderButton';
 import EmptyState from '../components/EmptyState';
 import OrderSummary from '../components/OrderSummary';
 import { FulfillmentChip } from '../components/StatusChip';
@@ -30,6 +31,7 @@ export function OrderDetailPage() {
           <Typography variant="h1" sx={{ mb: 0.5, fontSize: { xs: '2rem', md: '2.5rem' } }}>Order #{order.orderId}</Typography>
           <Typography sx={{ color: 'text.secondary', mb: 3 }}>Placed {shortDate(order.createdAt)}</Typography>
           <OrderSummary order={order} />
+          <Box sx={{ mt: 4 }}><CancelOrderButton order={order} /></Box>
         </>
       )}
     </Container>
@@ -63,7 +65,10 @@ export default function OrdersPage() {
               </Box>
             </Box>
           </AccordionSummary>
-          <AccordionDetails><OrderSummary order={o} /></AccordionDetails>
+          <AccordionDetails>
+            <OrderSummary order={o} />
+            {o.cancellable && <Box sx={{ mt: 3 }}><CancelOrderButton order={o} /></Box>}
+          </AccordionDetails>
         </Accordion>
       ))}
     </Container>

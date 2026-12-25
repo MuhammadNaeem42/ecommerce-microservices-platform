@@ -15,6 +15,7 @@ export function dateTime(value) {
 
 const PAYMENT = {
   PENDING_PAYMENT: { label: 'Awaiting payment', color: 'default' },
+  CASH_DUE: { label: 'Cash due', color: 'info' },
   PAID: { label: 'Paid', color: 'success' },
   PAYMENT_FAILED: { label: 'Payment failed', color: 'error' },
   PARTIALLY_REFUNDED: { label: 'Partly refunded', color: 'warning' },

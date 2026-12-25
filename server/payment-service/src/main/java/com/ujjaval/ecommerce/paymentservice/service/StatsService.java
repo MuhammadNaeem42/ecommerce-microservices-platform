@@ -70,11 +70,12 @@ public class StatsService {
         BigDecimal average = count == 0 ? BigDecimal.ZERO.setScale(2)
                 : fromCents(gross).divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP);
         long awaiting = orders.countByPaymentStatusInAndFulfillmentStatusIn(
-                List.of(PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED),
+                List.of(PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.CASH_DUE),
                 List.of(FulfillmentStatus.UNFULFILLED, FulfillmentStatus.PROCESSING));
+        Object[] cash = orders.cashDueTotals(PaymentStatus.CASH_DUE, FulfillmentStatus.CANCELLED).getFirst();
 
         return new SalesStats(window, zone.getId(), count, fromCents(gross), fromCents(refunded),
                 fromCents(gross - refunded), average, awaiting, orders.countByPaymentStatus(PaymentStatus.PAYMENT_FAILED),
-                daily, top);
+                ((Number) cash[0]).longValue(), fromCents(((Number) cash[1]).longValue()), daily, top);
     }
 }

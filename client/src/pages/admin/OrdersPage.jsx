@@ -53,7 +53,7 @@ export default function AdminOrdersPage() {
 
   return (
     <>
-      <PageHeader title="Orders" description="Paid orders, newest first. Open one to ship it, refund it or cancel it." />
+      <PageHeader title="Orders" description="Paid and cash on delivery orders, newest first. Open one to ship it, record its cash, refund it or cancel it." />
       <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField placeholder="Order number, name or email" value={q} onChange={(e) => { setQ(e.target.value); update({ q: e.target.value }); }}
           sx={{ flex: 1, minWidth: 220, maxWidth: 360 }}
@@ -72,7 +72,7 @@ export default function AdminOrdersPage() {
       {error && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage(error)}</Alert>}
       {!isLoading && data?.total === 0 && !filtered ? (
         <EmptyState icon={<ReceiptLongOutlined />} title="No orders yet">
-          Paid orders show up here the moment a customer checks out.
+          Orders show up here the moment a customer checks out.
         </EmptyState>
       ) : (
         <Paper variant="outlined" sx={{ opacity: isFetching ? 0.7 : 1 }}>
@@ -106,7 +106,12 @@ export default function AdminOrdersPage() {
                       {money(o.total)}
                       {Number(o.refunded) > 0 && <Typography variant="body2" sx={{ color: 'text.secondary' }}>−{money(o.refunded)}</Typography>}
                     </TableCell>
-                    <TableCell><PaymentChip status={o.paymentStatus} /></TableCell>
+                    <TableCell>
+                      <PaymentChip status={o.paymentStatus} />
+                      {o.paymentMethod === 'CASH_ON_DELIVERY' && o.paymentStatus !== 'CASH_DUE' && (
+                        <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.25 }}>Cash</Typography>
+                      )}
+                    </TableCell>
                     <TableCell><FulfillmentChip status={o.fulfillmentStatus} /></TableCell>
                   </TableRow>
                 ))}

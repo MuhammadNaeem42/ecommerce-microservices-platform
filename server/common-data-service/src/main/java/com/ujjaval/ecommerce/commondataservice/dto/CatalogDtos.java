@@ -31,6 +31,9 @@ public final class CatalogDtos {
                                 boolean active, List<ProductCard> related) {
     }
 
+    public record Recommendations(List<ProductCard> items) {
+    }
+
     /** Used by the shopping bag and by payment-service to price orders. */
     public record ProductSummary(Long id, String name, BigDecimal price, String imageUrl, String brand,
                                  int stock, boolean active) {

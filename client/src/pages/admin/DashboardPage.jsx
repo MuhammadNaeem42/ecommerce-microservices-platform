@@ -55,7 +55,7 @@ function SetupChecklist() {
     { done: departments.length > 0 && categories.length > 0 && brands.length > 0, label: 'Create departments, categories and brands', to: '/admin/catalog', action: 'Catalog setup' },
     { done: inventory.active > 0, label: 'Add a product with photos, a price and stock', to: '/admin/products/new', action: 'Add product' },
     { done: banners.some((b) => b.active), label: 'Add a home page banner (optional)', to: '/admin/homepage', action: 'Homepage' },
-    { done: payment.enabled, label: 'Connect Stripe so customers can pay: set STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY on the server' },
+    { done: payment.enabled || payment.cashOnDelivery?.enabled, label: 'Turn on a way to pay: connect Stripe (STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY) or allow cash on delivery (COD_ENABLED)' },
   ];
   if (steps.every((s) => s.done)) return null;
 
@@ -212,12 +212,19 @@ function NeedsAttention() {
   const { data: inventory } = useGetInventoryQuery(LOW_STOCK);
   const { data: stats } = useGetSalesStatsQuery({ days: 30, timeZone: TIME_ZONE });
   const { data: users } = useGetUserStatsQuery();
+  const { data: payment } = useGetPaymentConfigQuery();
+  const showCash = payment?.cashOnDelivery?.enabled || stats?.cashDueOrders > 0;
   return (
     <Box component="section" aria-labelledby="now-heading" sx={{ mb: 5 }}>
       <Typography id="now-heading" variant="h3" component="h2" sx={{ mb: 2 }}>Right now</Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2 }}>
-        <StatTile label="Orders to ship" value={stats?.awaitingFulfillment} note="Paid, not shipped yet"
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)', lg: showCash ? 'repeat(5, 1fr)' : 'repeat(4, 1fr)' }, gap: 2 }}>
+        <StatTile label="Orders to ship" value={stats?.awaitingFulfillment} note="Paid or cash on delivery, not shipped yet"
           component={RouterLink} to="/admin/orders?fulfillmentStatus=UNFULFILLED" />
+        {showCash && (
+          <StatTile label="Cash to collect" value={stats ? money(stats.cashDue) : undefined}
+            note={stats ? `${stats.cashDueOrders} cash on delivery ${stats.cashDueOrders === 1 ? 'order' : 'orders'}` : undefined}
+            component={RouterLink} to="/admin/orders?paymentStatus=CASH_DUE" />
+        )}
         <StatTile label={`Low stock (${LOW_STOCK} or fewer)`} value={inventory?.lowStock} note={inventory ? `${inventory.outOfStock} sold out` : undefined}
           component={RouterLink} to="/admin/products?status=low" />
         <StatTile label="Products for sale" value={inventory?.active} note={inventory ? `${inventory.products - inventory.active} hidden` : undefined}

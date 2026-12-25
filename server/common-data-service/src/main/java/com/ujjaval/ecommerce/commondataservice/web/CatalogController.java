@@ -4,6 +4,7 @@ import com.ujjaval.ecommerce.commondataservice.dto.CatalogDtos.*;
 import com.ujjaval.ecommerce.commondataservice.service.CatalogCache;
 import com.ujjaval.ecommerce.commondataservice.service.CatalogQueryService;
 import com.ujjaval.ecommerce.commondataservice.service.ProductFilter;
+import com.ujjaval.ecommerce.commondataservice.service.RecommendationService;
 import com.ujjaval.ecommerce.commondataservice.service.SortOption;
 import org.springframework.web.bind.annotation.*;
 
@@ -16,10 +17,12 @@ import java.util.Objects;
 public class CatalogController {
 
     private final CatalogQueryService catalog;
+    private final RecommendationService recommendations;
     private final CatalogCache cache;
 
-    public CatalogController(CatalogQueryService catalog, CatalogCache cache) {
+    public CatalogController(CatalogQueryService catalog, RecommendationService recommendations, CatalogCache cache) {
         this.catalog = catalog;
+        this.recommendations = recommendations;
         this.cache = cache;
     }
 
@@ -61,6 +64,30 @@ public class CatalogController {
         List<Long> parsed = Arrays.stream(ids.split(",")).map(String::trim).filter(s -> s.matches("\\d{1,18}"))
                 .map(Long::valueOf).distinct().limit(200).toList();
         return catalog.lookup(parsed);
+    }
+
+    /**
+     * Products similar to basedOn (comma-separated ids, most recent first), leaving out exclude. Public: the
+     * ids come from the shopper's own device (recently viewed, bag) or their own orders.
+     */
+    @GetMapping("/recommendations")
+    public Recommendations recommendations(@RequestParam String basedOn,
+                                           @RequestParam(defaultValue = "") String exclude,
+                                           @RequestParam(defaultValue = "8") int limit) {
+        List<Long> seeds = ids(basedOn, 20);
+        List<Long> excluded = ids(exclude, 100);
+        int size = Math.max(1, Math.min(limit, 24));
+        if (seeds.isEmpty()) {
+            return new Recommendations(List.of());
+        }
+        String key = "recommendations:" + seeds + ":" + excluded.stream().sorted().toList() + ":" + size;
+        return cache.get(key, Recommendations.class,
+                () -> new Recommendations(recommendations.similarTo(seeds, excluded, size)));
+    }
+
+    private static List<Long> ids(String csv, int max) {
+        return Arrays.stream(csv.split(",")).map(String::trim).filter(s -> s.matches("\\d{1,18}"))
+                .map(Long::valueOf).distinct().limit(max).toList();
     }
 
     @GetMapping("/filters")

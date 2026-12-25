@@ -2,10 +2,10 @@ package com.ujjaval.ecommerce.paymentservice.service;
 
 import com.ujjaval.ecommerce.paymentservice.client.CatalogClient;
 import com.ujjaval.ecommerce.paymentservice.client.CatalogClient.CatalogProduct;
+import com.ujjaval.ecommerce.paymentservice.client.CatalogClient.ReserveOutcome;
+import com.ujjaval.ecommerce.paymentservice.client.CatalogClient.StockLine;
 import com.ujjaval.ecommerce.paymentservice.dto.OrderDtos.*;
-import com.ujjaval.ecommerce.paymentservice.entity.CustomerOrder;
-import com.ujjaval.ecommerce.paymentservice.entity.OrderItem;
-import com.ujjaval.ecommerce.paymentservice.entity.PaymentStatus;
+import com.ujjaval.ecommerce.paymentservice.entity.*;
 import com.ujjaval.ecommerce.paymentservice.exception.ApiException;
 import com.ujjaval.ecommerce.paymentservice.gateway.PaymentGateway;
 import com.ujjaval.ecommerce.paymentservice.gateway.PaymentGateway.PaymentIntentCommand;
@@ -38,18 +38,23 @@ public class OrderService {
     private final PaymentGateway gateway;
     private final PaymentSync paymentSync;
     private final StockSyncService stockSync;
+    private final OrderCancellation cancellation;
+    private final CashOnDeliverySettings cod;
     private final TransactionTemplate tx;
     private final String currency;
 
     public OrderService(CustomerOrderRepository orders, OrderRefundRepository refunds, CatalogClient catalog,
                         PaymentGateway gateway, PaymentSync paymentSync, StockSyncService stockSync,
-                        TransactionTemplate tx, @Value("${stripe.currency:usd}") String currency) {
+                        OrderCancellation cancellation, CashOnDeliverySettings cod, TransactionTemplate tx,
+                        @Value("${stripe.currency:usd}") String currency) {
         this.orders = orders;
         this.refunds = refunds;
         this.catalog = catalog;
         this.gateway = gateway;
         this.paymentSync = paymentSync;
         this.stockSync = stockSync;
+        this.cancellation = cancellation;
+        this.cod = cod;
         this.tx = tx;
         this.currency = currency.toLowerCase(Locale.ROOT);
     }
@@ -57,7 +62,9 @@ public class OrderService {
     public PaymentConfig config() {
         return new PaymentConfig(gateway.isConfigured(), gateway.publishableKey(), currency,
                 Arrays.stream(ShippingOption.values())
-                        .map(o -> new ShippingOptionView(o.name(), o.label(), fromCents(o.chargeCents()))).toList());
+                        .map(o -> new ShippingOptionView(o.name(), o.label(), fromCents(o.chargeCents()))).toList(),
+                new CashOnDeliveryView(cod.enabled(), fromCents(cod.feeCents()),
+                        cod.maxOrderCents() > 0 ? fromCents(cod.maxOrderCents()) : null));
     }
 
     /**
@@ -68,6 +75,101 @@ public class OrderService {
         if (!gateway.isConfigured()) {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Card payments are not set up on this store yet.");
         }
+        CustomerOrder order = priceOrder(request, username);
+        order.setPaymentMethod(PaymentMethod.CARD);
+        order.setPaymentStatus(PaymentStatus.PENDING_PAYMENT);
+        CustomerOrder saved = orders.save(order);
+
+        PaymentIntentDetails intent;
+        try {
+            intent = gateway.createPaymentIntent(new PaymentIntentCommand(saved.getId(), saved.getTotalCents(), currency,
+                    saved.getCustomerEmail(), saved.getFirstName() + " " + saved.getLastName(), saved.getPhoneNumber(),
+                    saved.getAddressLine1(), saved.getAddressLine2(), saved.getCity(), saved.getStateCode(),
+                    saved.getZipCode()));
+        } catch (ApiException e) {
+            saved.setPaymentStatus(PaymentStatus.PAYMENT_FAILED);
+            saved.setFailureReason(PaymentSync.truncate(e.getMessage()));
+            orders.save(saved);
+            throw e;
+        }
+        saved.setPaymentIntentId(intent.id());
+        saved = orders.save(saved);
+        log.info("Order {} created for {} cents, PaymentIntent {}", saved.getId(), saved.getTotalCents(), intent.id());
+        return new CreatePaymentIntentResponse(saved.getId(), intent.id(), intent.clientSecret(), currency,
+                fromCents(saved.getSubtotalCents()), fromCents(saved.getDeliveryChargeCents()),
+                fromCents(saved.getTotalCents()));
+    }
+
+    /**
+     * Places a cash on delivery order for a signed-in customer. It is confirmed straight away and its stock is
+     * taken now, because nothing else will hold the items until the courier delivers them.
+     */
+    public OrderView placeCashOrder(CreatePaymentIntentRequest request, String username) {
+        if (!cod.enabled()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Cash on delivery is not offered on this store.");
+        }
+        if (username == null) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "Sign in to pay with cash on delivery.");
+        }
+        long open = orders.countByUsernameAndPaymentStatusAndFulfillmentStatusIn(username, PaymentStatus.CASH_DUE,
+                List.of(FulfillmentStatus.UNFULFILLED, FulfillmentStatus.PROCESSING, FulfillmentStatus.SHIPPED));
+        if (open >= cod.maxOpenOrdersPerCustomer()) {
+            throw new ApiException(HttpStatus.CONFLICT, "You already have " + open + " cash on delivery "
+                    + (open == 1 ? "order" : "orders") + " on the way. Pay by card, or wait until one is delivered.");
+        }
+
+        CustomerOrder order = priceOrder(request, username);
+        order.setPaymentMethod(PaymentMethod.CASH_ON_DELIVERY);
+        order.setPaymentStatus(PaymentStatus.CASH_DUE);
+        order.setPaymentFeeCents(cod.feeCents());
+        order.setTotalCents(Math.addExact(order.getTotalCents(), cod.feeCents()));
+        if (request.expectedTotal() != null && toCents(request.expectedTotal()) != order.getTotalCents()) {
+            throw new ApiException(HttpStatus.CONFLICT, "Prices changed since you added these items. The total is now "
+                    + fromCents(order.getTotalCents()) + " " + currency.toUpperCase(Locale.ROOT)
+                    + ". Check your bag, then place the order again.");
+        }
+        if (cod.maxOrderCents() > 0 && order.getTotalCents() > cod.maxOrderCents()) {
+            throw new ApiException(HttpStatus.CONFLICT, "Cash on delivery is available for orders up to "
+                    + fromCents(cod.maxOrderCents()) + " " + currency.toUpperCase(Locale.ROOT) + ". Pay by card instead.");
+        }
+        CustomerOrder saved = orders.save(order);
+
+        ReserveOutcome outcome = catalog.reserve(saved.stockReference(), saved.getItems().stream()
+                .map(i -> new StockLine(i.getProductId(), i.getQuantity())).toList());
+        switch (outcome) {
+            case RESERVED -> {
+                saved.setStockStatus(StockStatus.RESERVED);
+                saved = orders.save(saved);
+            }
+            case SHORTAGE -> {
+                orders.delete(saved);
+                throw new ApiException(HttpStatus.CONFLICT,
+                        "An item in your bag sold out while you were checking out. Review your bag and try again.");
+            }
+            case UNAVAILABLE -> {
+                // The order stands; StockSyncService retries the reservation every minute.
+            }
+        }
+        log.info("Cash on delivery order {} placed for {} cents", saved.getId(), saved.getTotalCents());
+        return view(saved.getId());
+    }
+
+    /** Lets a signed-in customer cancel their own order before the store starts on it. */
+    public OrderView cancelMine(Long id, String username) {
+        CustomerOrder order = orders.findById(id)
+                .filter(o -> username.equals(o.getUsername()))
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found."));
+        if (!OrderCancellation.customerMayCancel(order)) {
+            throw new ApiException(HttpStatus.CONFLICT, order.getFulfillmentStatus() == FulfillmentStatus.CANCELLED
+                    ? "This order is already cancelled."
+                    : "This order is already being prepared, so it can no longer be cancelled here. Contact the store.");
+        }
+        cancellation.cancel(id, "Cancelled by the customer", username);
+        return view(id);
+    }
+
+    /** Builds an unsaved order priced from the catalog, after checking every item can be sold. */
+    private CustomerOrder priceOrder(CreatePaymentIntentRequest request, String username) {
         ShippingOption shipping = ShippingOption.fromId(request.shippingOption())
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Unknown delivery option."));
 
@@ -98,7 +200,6 @@ public class OrderService {
 
         ShippingAddress a = request.shippingAddress();
         CustomerOrder order = new CustomerOrder();
-        order.setPaymentStatus(PaymentStatus.PENDING_PAYMENT);
         order.setUsername(username);
         order.setCustomerEmail(a.email().trim().toLowerCase(Locale.ROOT));
         order.setFirstName(a.firstName().trim());
@@ -129,26 +230,7 @@ public class OrderService {
         order.setSubtotalCents(subtotal);
         order.setDeliveryChargeCents(shipping.chargeCents());
         order.setTotalCents(Math.addExact(subtotal, shipping.chargeCents()));
-        CustomerOrder saved = orders.save(order);
-
-        PaymentIntentDetails intent;
-        try {
-            intent = gateway.createPaymentIntent(new PaymentIntentCommand(saved.getId(), saved.getTotalCents(), currency,
-                    saved.getCustomerEmail(), saved.getFirstName() + " " + saved.getLastName(), saved.getPhoneNumber(),
-                    saved.getAddressLine1(), saved.getAddressLine2(), saved.getCity(), saved.getStateCode(),
-                    saved.getZipCode()));
-        } catch (ApiException e) {
-            saved.setPaymentStatus(PaymentStatus.PAYMENT_FAILED);
-            saved.setFailureReason(PaymentSync.truncate(e.getMessage()));
-            orders.save(saved);
-            throw e;
-        }
-        saved.setPaymentIntentId(intent.id());
-        saved = orders.save(saved);
-        log.info("Order {} created for {} cents, PaymentIntent {}", saved.getId(), saved.getTotalCents(), intent.id());
-        return new CreatePaymentIntentResponse(saved.getId(), intent.id(), intent.clientSecret(), currency,
-                fromCents(saved.getSubtotalCents()), fromCents(saved.getDeliveryChargeCents()),
-                fromCents(saved.getTotalCents()));
+        return order;
     }
 
     /** Called by the browser after Stripe.js confirmed the card; the order is updated from Stripe's own data. */

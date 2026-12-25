@@ -36,10 +36,12 @@ public final class OrderDtos {
                     message = "Enter a 10-digit phone number") String phoneNumber) {
     }
 
+    /** expectedTotal (optional): the total the customer saw; the order is refused if the real total differs. */
     public record CreatePaymentIntentRequest(
             @NotEmpty(message = "Your bag is empty") @Size(max = 50) List<@Valid @NotNull CartItem> items,
             @NotBlank(message = "Choose a delivery option") String shippingOption,
-            @NotNull(message = "Shipping address is required") @Valid ShippingAddress shippingAddress) {
+            @NotNull(message = "Shipping address is required") @Valid ShippingAddress shippingAddress,
+            @Digits(integer = 9, fraction = 2) BigDecimal expectedTotal) {
     }
 
     public record CreatePaymentIntentResponse(Long orderId, String paymentIntentId, String clientSecret, String currency,
@@ -52,8 +54,13 @@ public final class OrderDtos {
     public record ShippingOptionView(String id, String label, BigDecimal price) {
     }
 
+    /** maxOrderTotal is null when there is no limit. Cash on delivery always needs a signed-in account. */
+    public record CashOnDeliveryView(boolean enabled, BigDecimal fee, BigDecimal maxOrderTotal) {
+    }
+
+    /** enabled: card payments through Stripe are set up. */
     public record PaymentConfig(boolean enabled, String publishableKey, String currency,
-                                List<ShippingOptionView> shippingOptions) {
+                                List<ShippingOptionView> shippingOptions, CashOnDeliveryView cashOnDelivery) {
     }
 
     // ---- order views ----
@@ -69,18 +76,20 @@ public final class OrderDtos {
                              String createdBy, Instant createdAt) {
     }
 
-    public record OrderView(Long orderId, String paymentStatus, String fulfillmentStatus, String stockStatus,
-                            boolean paymentFailed, String failureReason, String username, String email,
-                            ShippingAddress shippingAddress, String shippingOption, String deliveryType,
-                            List<ItemView> items, BigDecimal subtotal, BigDecimal deliveryCharge, BigDecimal total,
+    /** cancellable: the customer can still cancel it from My orders. */
+    public record OrderView(Long orderId, String paymentStatus, String paymentMethod, String fulfillmentStatus,
+                            String stockStatus, boolean paymentFailed, String failureReason, String username,
+                            String email, ShippingAddress shippingAddress, String shippingOption, String deliveryType,
+                            List<ItemView> items, BigDecimal subtotal, BigDecimal deliveryCharge,
+                            BigDecimal paymentFee, BigDecimal total,
                             BigDecimal refunded, String currency, String receiptUrl, CardView card,
                             String carrier, String trackingNumber, String cancelReason, List<RefundView> refunds,
                             Instant createdAt, Instant paidAt, Instant shippedAt, Instant deliveredAt,
-                            Instant cancelledAt) {
+                            Instant cancelledAt, boolean cancellable) {
     }
 
     public record OrderRow(Long orderId, String customer, String email, String paymentStatus,
-                           String fulfillmentStatus, int itemCount, BigDecimal total, BigDecimal refunded,
+                           String paymentMethod, String fulfillmentStatus, int itemCount, BigDecimal total, BigDecimal refunded,
                            Instant createdAt) {
     }
 
@@ -111,6 +120,7 @@ public final class OrderDtos {
 
     public record SalesStats(int days, String timeZone, long orders, BigDecimal grossSales, BigDecimal refunds,
                              BigDecimal netSales, BigDecimal averageOrderValue, long awaitingFulfillment,
-                             long failedPayments, List<DailySales> daily, List<TopProduct> topProducts) {
+                             long failedPayments, long cashDueOrders, BigDecimal cashDue, List<DailySales> daily,
+                             List<TopProduct> topProducts) {
     }
 }

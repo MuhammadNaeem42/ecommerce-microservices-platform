@@ -22,15 +22,28 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
     @EntityGraph(attributePaths = {"brand", "images"})
     List<Product> findByIdIn(Collection<Long> ids);
 
+    @EntityGraph(attributePaths = {"brand", "department", "category", "images"})
+    @Query("select p from Product p where p.id in :ids")
+    List<Product> findWithTaxonomyByIdIn(@Param("ids") Collection<Long> ids);
+
+    /** Products for sale that share a category or brand with what the shopper looked at; best sellers first. */
+    @EntityGraph(attributePaths = {"brand", "department", "category", "images"})
+    @Query("""
+            select p from Product p
+            where p.active = true and p.stock > 0 and p.id not in :excluded
+              and (p.category.id in :categories or p.brand.id in :brands)
+            order by p.soldCount desc, p.createdAt desc, p.id desc
+            """)
+    List<Product> findSimilarCandidates(@Param("categories") Collection<Long> categories,
+                                        @Param("brands") Collection<Long> brands,
+                                        @Param("excluded") Collection<Long> excluded, Pageable pageable);
+
     @EntityGraph(attributePaths = {"brand", "images"})
     List<Product> findByActiveTrueOrderByCreatedAtDescIdDesc(Pageable pageable);
 
     @EntityGraph(attributePaths = {"brand", "images"})
     List<Product> findByActiveTrueAndSoldCountGreaterThanOrderBySoldCountDescIdDesc(int minSold, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"brand", "images"})
-    List<Product> findByActiveTrueAndCategoryIdAndIdNotOrderBySoldCountDescIdDesc(Long categoryId, Long excludedId,
-                                                                                Pageable pageable);
 
     long countByBrandId(Long brandId);
 

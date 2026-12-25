@@ -21,10 +21,41 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, Lo
 
     List<CustomerOrder> findByUsernameOrderByCreatedAtDesc(String username);
 
-    /** Paid orders whose stock was not taken yet (the catalog was unreachable); retried by a scheduled job. */
-    @Query("select o.id from CustomerOrder o where o.paymentStatus = :status and o.stockStatus = :stock and o.paidAt < :before")
-    List<Long> findIdsAwaitingStock(@Param("status") PaymentStatus status, @Param("stock") StockStatus stock,
-                                    @Param("before") Instant before, Pageable pageable);
+    /**
+     * Paid card orders and placed cash orders whose stock was not taken yet (the catalog was unreachable);
+     * retried by a scheduled job.
+     */
+    @Query("""
+            select o.id from CustomerOrder o
+            where o.paymentStatus in :statuses and o.stockStatus = :stock and coalesce(o.paidAt, o.createdAt) < :before
+            """)
+    List<Long> findIdsAwaitingStock(@Param("statuses") Collection<PaymentStatus> statuses,
+                                    @Param("stock") StockStatus stock, @Param("before") Instant before,
+                                    Pageable pageable);
+
+    long countByUsernameAndPaymentStatusAndFulfillmentStatusIn(String username, PaymentStatus status,
+                                                              Collection<FulfillmentStatus> fulfillment);
+
+    /** One row: [count, totalCents] of cash on delivery orders still waiting for their cash. */
+    @Query("""
+            select count(o), coalesce(sum(o.totalCents), 0) from CustomerOrder o
+            where o.paymentStatus = :due and o.fulfillmentStatus <> :cancelled
+            """)
+    List<Object[]> cashDueTotals(@Param("due") PaymentStatus due, @Param("cancelled") FulfillmentStatus cancelled);
+
+    /**
+     * Products that appear in the same orders as the given ones, most shared orders first. Counts placed
+     * orders only: abandoned checkouts, cancelled orders and full refunds say nothing about what goes together.
+     */
+    @Query("""
+            select j.productId from OrderItem i join i.order o join o.items j
+            where i.productId in :ids and j.productId not in :ids
+              and o.paymentStatus in :placed and o.fulfillmentStatus <> :cancelled
+            group by j.productId order by count(distinct o.id) desc, max(o.createdAt) desc
+            """)
+    List<Long> boughtTogether(@Param("ids") Collection<Long> productIds,
+                              @Param("placed") Collection<PaymentStatus> placed,
+                              @Param("cancelled") FulfillmentStatus cancelled, Pageable pageable);
 
     /** [paidAt, totalCents, refundedCents] of paid orders in the window. */
     @Query("select o.paidAt, o.totalCents, o.refundedCents from CustomerOrder o where o.paidAt >= :since and o.paymentStatus in :paid")

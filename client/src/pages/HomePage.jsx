@@ -1,5 +1,6 @@
+import { useMemo } from 'react';
 import { Link as RouterLink } from 'react-router';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { A11y, Autoplay, Keyboard, Navigation, Pagination } from 'swiper/modules';
 import 'swiper/css';
@@ -13,8 +14,12 @@ import Skeleton from '@mui/material/Skeleton';
 import Typography from '@mui/material/Typography';
 import StorefrontOutlined from '@mui/icons-material/StorefrontOutlined';
 import { useGetHomeQuery } from '../api/catalogApi';
+import { useGetMyOrdersQuery } from '../api/paymentApi';
 import { errorMessage } from '../api/api';
-import { selectIsAdmin } from '../app/authSlice';
+import { selectIsAdmin, selectUser } from '../app/authSlice';
+import { clearRecentlyViewed, selectRecentlyViewed } from '../app/recentlyViewedSlice';
+import { useRecentlyViewed, useRecommended } from '../hooks/useRecommendations';
+import ProductShelf from '../components/ProductShelf';
 import { imageSrc, STORE_NAME } from '../config';
 import EmptyState from '../components/EmptyState';
 import ProductGrid from '../components/ProductGrid';
@@ -105,6 +110,32 @@ function Shelf({ title, products, link }) {
   );
 }
 
+const PLACED = ['CASH_DUE', 'PAID', 'PARTIALLY_REFUNDED'];
+
+/** "Recommended for you" from what this shopper viewed on this device and, when signed in, ordered. */
+function ForYou() {
+  const dispatch = useDispatch();
+  const user = useSelector(selectUser);
+  const viewed = useSelector(selectRecentlyViewed);
+  const { data: orders } = useGetMyOrdersQuery(undefined, { skip: !user });
+  const purchased = useMemo(() => [...new Set((orders ?? [])
+    .filter((o) => PLACED.includes(o.paymentStatus) && o.fulfillmentStatus !== 'CANCELLED')
+    .flatMap((o) => o.items.map((i) => i.productId)))], [orders]);
+  // what was viewed lately steers most; past orders fill in behind it
+  const seeds = useMemo(() => [...new Set([...viewed.slice(0, 10), ...purchased.slice(0, 10)])], [viewed, purchased]);
+  const recommended = useRecommended(seeds, { exclude: purchased, limit: 8 });
+  const recent = useRecentlyViewed({ limit: 4 });
+
+  return (
+    <>
+      <ProductShelf title="Recommended for you" products={recommended.ready ? recommended.products : []}
+        description={purchased.length ? 'Based on your orders and what you looked at recently.' : 'Based on what you looked at recently.'} />
+      <ProductShelf title="Recently viewed" products={recent.products}
+        action={<Button onClick={() => dispatch(clearRecentlyViewed())}>Clear</Button>} />
+    </>
+  );
+}
+
 export default function HomePage() {
   const { data, isLoading, error } = useGetHomeQuery();
   const isAdmin = useSelector(selectIsAdmin);
@@ -150,6 +181,7 @@ export default function HomePage() {
           </Box>
         )}
         <Tiles title="Shop by category" tiles={data.featuredCategories} param="category" />
+        <ForYou />
         <Shelf title="New in" products={data.newArrivals} link="/products?sort=newest" />
         <Shelf title="Best sellers" products={data.bestSellers} link="/products?sort=popular" />
         <Tiles title="Brands" tiles={data.featuredBrands} param="brand" />

@@ -5,6 +5,8 @@ import com.ujjaval.ecommerce.paymentservice.entity.*;
 import com.ujjaval.ecommerce.paymentservice.exception.ApiException;
 import com.ujjaval.ecommerce.paymentservice.repository.CustomerOrderRepository;
 import com.ujjaval.ecommerce.paymentservice.repository.OrderRefundRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -20,18 +22,20 @@ import java.util.Locale;
 @Service
 public class AdminOrderService {
 
+    private static final Logger log = LoggerFactory.getLogger(AdminOrderService.class);
+
     private final CustomerOrderRepository orders;
     private final OrderRefundRepository refunds;
     private final RefundService refundService;
-    private final StockSyncService stockSync;
+    private final OrderCancellation cancellation;
     private final TransactionTemplate tx;
 
     public AdminOrderService(CustomerOrderRepository orders, OrderRefundRepository refunds,
-                             RefundService refundService, StockSyncService stockSync, TransactionTemplate tx) {
+                             RefundService refundService, OrderCancellation cancellation, TransactionTemplate tx) {
         this.orders = orders;
         this.refunds = refunds;
         this.refundService = refundService;
-        this.stockSync = stockSync;
+        this.cancellation = cancellation;
         this.tx = tx;
     }
 
@@ -42,7 +46,7 @@ public class AdminOrderService {
             spec = spec.and((root, cq, cb) -> cb.equal(root.get("paymentStatus"), payment));
         } else if (!includeUnpaid) {
             // Abandoned checkouts are noise in the default list.
-            spec = spec.and((root, cq, cb) -> root.get("paymentStatus").in(PaymentStatus.PAID,
+            spec = spec.and((root, cq, cb) -> root.get("paymentStatus").in(PaymentStatus.CASH_DUE, PaymentStatus.PAID,
                     PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED));
         }
         if (fulfillment != null) {
@@ -78,8 +82,8 @@ public class AdminOrderService {
         }
         tx.executeWithoutResult(status -> {
             CustomerOrder order = orders.findById(id).orElseThrow(AdminOrderService::notFound);
-            if (!order.getPaymentStatus().isPaid() || order.getPaymentStatus() == PaymentStatus.REFUNDED) {
-                throw new ApiException(HttpStatus.CONFLICT, "Only paid orders can be fulfilled.");
+            if (!order.getPaymentStatus().isConfirmed() || order.getPaymentStatus() == PaymentStatus.REFUNDED) {
+                throw new ApiException(HttpStatus.CONFLICT, "Only paid or cash on delivery orders can be fulfilled.");
             }
             if (order.getFulfillmentStatus() == FulfillmentStatus.CANCELLED) {
                 throw new ApiException(HttpStatus.CONFLICT, "This order was cancelled.");
@@ -118,28 +122,34 @@ public class AdminOrderService {
 
     /** Refunds whatever is left, returns the items to stock and marks the order cancelled. */
     public OrderView cancel(Long id, CancelRequest request, String admin) {
-        CustomerOrder current = orders.findById(id).orElseThrow(AdminOrderService::notFound);
-        if (!current.getPaymentStatus().isPaid()) {
-            throw new ApiException(HttpStatus.CONFLICT, "Only paid orders can be cancelled.");
-        }
-        switch (current.getFulfillmentStatus()) {
-            case CANCELLED -> throw new ApiException(HttpStatus.CONFLICT, "This order is already cancelled.");
-            case SHIPPED, DELIVERED -> throw new ApiException(HttpStatus.CONFLICT,
-                    "This order has already shipped. Issue a refund instead.");
-            default -> {
-            }
-        }
         String reason = request.reason() == null || request.reason().isBlank() ? "Cancelled by the store" : request.reason().trim();
-        if (current.refundableCents() > 0) {
-            refundService.refund(id, null, reason, admin);
-        }
+        cancellation.cancel(id, reason, admin);
+        return get(id);
+    }
+
+    /**
+     * The courier handed over the cash for a cash on delivery order: it becomes paid (and counts in sales from
+     * today) and, since the customer had it in hand to pay, delivered.
+     */
+    public OrderView recordCashReceived(Long id, String admin) {
         tx.executeWithoutResult(status -> {
-            CustomerOrder order = orders.findById(id).orElseThrow();
-            order.setFulfillmentStatus(FulfillmentStatus.CANCELLED);
-            order.setCancelReason(reason);
-            order.setCancelledAt(Instant.now());
-            stockSync.release(order);
+            CustomerOrder order = orders.findById(id).orElseThrow(AdminOrderService::notFound);
+            if (order.getPaymentStatus() != PaymentStatus.CASH_DUE) {
+                throw new ApiException(HttpStatus.CONFLICT, order.isCashOnDelivery()
+                        ? "The cash for this order was already recorded."
+                        : "This order was paid by card.");
+            }
+            if (order.getFulfillmentStatus() == FulfillmentStatus.CANCELLED) {
+                throw new ApiException(HttpStatus.CONFLICT, "This order was cancelled.");
+            }
+            Instant now = Instant.now();
+            order.setPaymentStatus(PaymentStatus.PAID);
+            order.setPaidAt(now);
+            order.setFulfillmentStatus(FulfillmentStatus.DELIVERED);
+            if (order.getShippedAt() == null) order.setShippedAt(now);
+            if (order.getDeliveredAt() == null) order.setDeliveredAt(now);
         });
+        log.info("Cash for order {} recorded by {}", id, admin);
         return get(id);
     }
 

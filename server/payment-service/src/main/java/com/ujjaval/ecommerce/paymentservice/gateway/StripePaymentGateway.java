@@ -35,7 +35,7 @@ public class StripePaymentGateway implements PaymentGateway {
         this.webhookSecret = webhookSecret == null ? "" : webhookSecret.trim();
         this.storeName = storeName;
         if (this.secretKey.isEmpty() || this.publishableKey == null) {
-            log.warn("STRIPE_SECRET_KEY and/or STRIPE_PUBLISHABLE_KEY are not set: checkout is disabled.");
+            log.warn("STRIPE_SECRET_KEY and/or STRIPE_PUBLISHABLE_KEY are not set: card payments are off (cash on delivery still works if COD_ENABLED).");
         }
         if (this.webhookSecret.isEmpty()) {
             log.info("STRIPE_WEBHOOK_SECRET is not set: the /payment/webhook endpoint is disabled.");

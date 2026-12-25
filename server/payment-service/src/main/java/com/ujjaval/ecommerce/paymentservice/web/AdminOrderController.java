@@ -54,6 +54,11 @@ public class AdminOrderController {
         return admin.cancel(id, request, authentication.getName());
     }
 
+    @PostMapping("/orders/{id}/cash-received")
+    public OrderView cashReceived(@PathVariable Long id, Authentication authentication) {
+        return admin.recordCashReceived(id, authentication.getName());
+    }
+
     @GetMapping("/stats")
     public SalesStats stats(@RequestParam(defaultValue = "30") int days,
                             @RequestParam(required = false) String timeZone) {

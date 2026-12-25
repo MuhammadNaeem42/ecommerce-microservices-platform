@@ -38,6 +38,14 @@ public class PaymentController {
         return orders.createPaymentIntent(request, username(authentication));
     }
 
+    /** Checkout without a card: the order is placed now and paid in cash to the courier. Signed-in customers only. */
+    @PostMapping("/payment/cash-on-delivery")
+    @ResponseStatus(HttpStatus.CREATED)
+    public OrderView placeCashOrder(@Valid @RequestBody CreatePaymentIntentRequest request,
+                                    Authentication authentication) {
+        return orders.placeCashOrder(request, username(authentication));
+    }
+
     /** Step 2 of checkout: after Stripe.js confirmed the card, verify with Stripe and finalise the order. */
     @PostMapping("/payment/confirm")
     public OrderView confirm(@Valid @RequestBody ConfirmPaymentRequest request) {
@@ -63,6 +71,12 @@ public class PaymentController {
     @GetMapping("/orders/{id}")
     public OrderView myOrder(@PathVariable Long id, Authentication authentication) {
         return orders.orderFor(id, authentication.getName());
+    }
+
+    /** The customer cancels their own order; allowed until the store starts preparing it. */
+    @PostMapping("/orders/{id}/cancel")
+    public OrderView cancelMyOrder(@PathVariable Long id, Authentication authentication) {
+        return orders.cancelMine(id, authentication.getName());
     }
 
     private static String username(Authentication authentication) {

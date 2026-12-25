@@ -173,6 +173,42 @@ class CatalogApiTest {
     }
 
     @Test
+    void recommendationsFavourWhatWasViewedLast() throws Exception {
+        long men = taxonomy("departments", "Men", false);
+        long women = taxonomy("departments", "Women", false);
+        long jeans = taxonomy("categories", "Jeans", false);
+        long jackets = taxonomy("categories", "Jackets", false);
+        long tees = taxonomy("categories", "Tees", false);
+        long north = taxonomy("brands", "Northloom", false);
+        long harbor = taxonomy("brands", "Harbor", false);
+
+        long slim = product("Slim jeans", north, men, jeans, "60", 5, true);
+        long straight = product("Straight jeans", harbor, men, jeans, "55", 5, true);  // same category and department
+        long jacket = product("Field jacket", north, men, jackets, "90", 5, true);     // same brand and department
+        long womens = product("High-rise jeans", harbor, women, jeans, "58", 5, true); // same category only
+        long tee = product("Pocket tee", harbor, women, tees, "20", 5, true);          // nothing in common with slim
+        product("Sold out jeans", north, men, jeans, "50", 0, true);
+        product("Hidden jeans", north, men, jeans, "50", 5, false);
+
+        mvc.perform(get("/recommendations").param("basedOn", String.valueOf(slim)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) straight, (int) womens, (int) jacket)));
+
+        // the tee was viewed last, so the Harbor women's jeans move to the top
+        mvc.perform(get("/recommendations").param("basedOn", tee + "," + slim))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) womens, (int) straight, (int) jacket)));
+        mvc.perform(get("/recommendations").param("basedOn", tee + "," + slim).param("exclude", String.valueOf(womens))
+                        .param("limit", "1"))
+                .andExpect(jsonPath("$.items[*].id").value(contains((int) straight)));
+        mvc.perform(get("/recommendations").param("basedOn", "abc"))
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        // the product page uses the same ranking
+        mvc.perform(get("/products/" + slim))
+                .andExpect(jsonPath("$.related[*].id").value(contains((int) straight, (int) womens, (int) jacket)));
+    }
+
+    @Test
     void taxonomyRulesAreEnforced() throws Exception {
         long women = taxonomy("departments", "Women", false);
         long cat = taxonomy("categories", "Tops", false);

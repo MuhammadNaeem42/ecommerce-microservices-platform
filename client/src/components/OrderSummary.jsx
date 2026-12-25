@@ -53,6 +53,7 @@ export default function OrderSummary({ order }) {
       <Box sx={{ mt: 2, maxWidth: 360, ml: 'auto' }}>
         <Row label="Subtotal" value={money(order.subtotal, order.currency)} />
         <Row label="Delivery" value={Number(order.deliveryCharge) === 0 ? 'Free' : money(order.deliveryCharge, order.currency)} />
+        {Number(order.paymentFee) > 0 && <Row label="Cash on delivery fee" value={money(order.paymentFee, order.currency)} />}
         <Row label="Total" value={money(order.total, order.currency)} strong />
         {Number(order.refunded) > 0 && <Row label="Refunded" value={`−${money(order.refunded, order.currency)}`} />}
       </Box>
@@ -67,7 +68,14 @@ export default function OrderSummary({ order }) {
         </Box>
         <Box>
           <Typography variant="h6" sx={{ mb: 0.5 }}>Payment</Typography>
-          {order.card ? (
+          {order.paymentMethod === 'CASH_ON_DELIVERY' ? (
+            <>
+              <Typography variant="body2">Cash on delivery</Typography>
+              {order.paymentStatus === 'CASH_DUE' && order.fulfillmentStatus !== 'CANCELLED' && (
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{money(order.total, order.currency)} to pay when it arrives</Typography>
+              )}
+            </>
+          ) : order.card ? (
             <Typography variant="body2" sx={{ textTransform: 'capitalize' }}>
               {order.card.brand} ending {order.card.last4}
             </Typography>
