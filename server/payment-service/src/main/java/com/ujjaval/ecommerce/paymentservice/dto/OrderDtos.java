@@ -1,0 +1,116 @@
+package com.ujjaval.ecommerce.paymentservice.dto;
+
+import com.ujjaval.ecommerce.paymentservice.entity.FulfillmentStatus;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+public final class OrderDtos {
+
+    private OrderDtos() {
+    }
+
+    // ---- checkout ----
+
+    public record CartItem(@NotNull(message = "Product is missing") Long productId,
+                           @NotNull @Min(value = 1, message = "Quantity must be at least 1")
+                           @Max(value = 10, message = "At most 10 of each product") Integer quantity) {
+    }
+
+    public record ShippingAddress(
+            @NotBlank(message = "First name is required") @Size(max = 60) String firstName,
+            @NotBlank(message = "Last name is required") @Size(max = 60) String lastName,
+            @NotBlank(message = "Email is required") @Email(message = "Enter a valid email") @Size(max = 254) String email,
+            @NotBlank(message = "Address is required") @Size(max = 200) String addressLine1,
+            @Size(max = 200) String addressLine2,
+            @NotBlank(message = "City is required") @Size(max = 100) String city,
+            @NotBlank(message = "State is required") @Pattern(regexp = "^[A-Z]{2}$", message = "Use the 2-letter state code")
+            String stateCode,
+            @NotBlank(message = "ZIP code is required") @Pattern(regexp = "^\\d{5}(-\\d{4})?$", message = "Enter a valid ZIP code")
+            String zipCode,
+            @NotBlank(message = "Phone is required") @Pattern(regexp = "^\\(?\\d{3}\\)?[-. ]?\\d{3}[-. ]?\\d{4}$",
+                    message = "Enter a 10-digit phone number") String phoneNumber) {
+    }
+
+    public record CreatePaymentIntentRequest(
+            @NotEmpty(message = "Your bag is empty") @Size(max = 50) List<@Valid @NotNull CartItem> items,
+            @NotBlank(message = "Choose a delivery option") String shippingOption,
+            @NotNull(message = "Shipping address is required") @Valid ShippingAddress shippingAddress) {
+    }
+
+    public record CreatePaymentIntentResponse(Long orderId, String paymentIntentId, String clientSecret, String currency,
+                                              BigDecimal subtotal, BigDecimal deliveryCharge, BigDecimal total) {
+    }
+
+    public record ConfirmPaymentRequest(@NotNull Long orderId, @NotBlank String paymentIntentId) {
+    }
+
+    public record ShippingOptionView(String id, String label, BigDecimal price) {
+    }
+
+    public record PaymentConfig(boolean enabled, String publishableKey, String currency,
+                                List<ShippingOptionView> shippingOptions) {
+    }
+
+    // ---- order views ----
+
+    public record ItemView(Long productId, String productName, String brand, String imageUrl, BigDecimal unitPrice,
+                           int quantity, BigDecimal lineTotal) {
+    }
+
+    public record CardView(String brand, String last4, Long expMonth, Long expYear) {
+    }
+
+    public record RefundView(Long id, BigDecimal amount, String reason, String status, String failureMessage,
+                             String createdBy, Instant createdAt) {
+    }
+
+    public record OrderView(Long orderId, String paymentStatus, String fulfillmentStatus, String stockStatus,
+                            boolean paymentFailed, String failureReason, String username, String email,
+                            ShippingAddress shippingAddress, String shippingOption, String deliveryType,
+                            List<ItemView> items, BigDecimal subtotal, BigDecimal deliveryCharge, BigDecimal total,
+                            BigDecimal refunded, String currency, String receiptUrl, CardView card,
+                            String carrier, String trackingNumber, String cancelReason, List<RefundView> refunds,
+                            Instant createdAt, Instant paidAt, Instant shippedAt, Instant deliveredAt,
+                            Instant cancelledAt) {
+    }
+
+    public record OrderRow(Long orderId, String customer, String email, String paymentStatus,
+                           String fulfillmentStatus, int itemCount, BigDecimal total, BigDecimal refunded,
+                           Instant createdAt) {
+    }
+
+    public record PageResponse<T>(List<T> items, long total, int page, int size) {
+    }
+
+    // ---- administration ----
+
+    public record FulfillmentRequest(@NotNull(message = "Choose a status") FulfillmentStatus status,
+                                     @Size(max = 100) String carrier,
+                                     @Size(max = 100) String trackingNumber) {
+    }
+
+    /** amount null means "everything not refunded yet". */
+    public record RefundRequest(@DecimalMin(value = "0.01", message = "Refund at least 0.01")
+                                @Digits(integer = 7, fraction = 2) BigDecimal amount,
+                                @Size(max = 500) String reason) {
+    }
+
+    public record CancelRequest(@Size(max = 500) String reason) {
+    }
+
+    public record DailySales(LocalDate date, long orders, BigDecimal revenue) {
+    }
+
+    public record TopProduct(Long productId, String name, String imageUrl, long quantity, BigDecimal revenue) {
+    }
+
+    public record SalesStats(int days, String timeZone, long orders, BigDecimal grossSales, BigDecimal refunds,
+                             BigDecimal netSales, BigDecimal averageOrderValue, long awaitingFulfillment,
+                             long failedPayments, List<DailySales> daily, List<TopProduct> topProducts) {
+    }
+}
