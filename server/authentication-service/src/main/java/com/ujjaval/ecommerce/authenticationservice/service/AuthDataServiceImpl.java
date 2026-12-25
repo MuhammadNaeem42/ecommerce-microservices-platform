@@ -2,50 +2,34 @@ package com.ujjaval.ecommerce.authenticationservice.service;
 
 import com.ujjaval.ecommerce.authenticationservice.dao.UserInfoRepository;
 import com.ujjaval.ecommerce.authenticationservice.entity.UserInfo;
-import com.ujjaval.ecommerce.authenticationservice.util.Md5Util;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-
-import java.security.NoSuchAlgorithmException;
-import java.util.Optional;
 
 @Service
 public class AuthDataServiceImpl implements AuthDataService {
 
     @Autowired
-    private UserInfoRepository UserInfoRepository;
+    private UserInfoRepository userInfoRepository;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
 
     public UserInfo findByUsername(String username) {
-        Optional<UserInfo> result = UserInfoRepository.findByUsername(username);
-
-        UserInfo userInfo = null;
-
-        if(result.isPresent()) {
-            userInfo = result.get();
-        }
-
-        return userInfo;
+        return userInfoRepository.findByUsername(username).orElse(null);
     }
 
     public UserInfo findByEmail(String email) {
-        Optional<UserInfo> result = UserInfoRepository.findByEmail(email);
-
-        UserInfo userInfo = null;
-
-        if(result.isPresent()) {
-            userInfo = result.get();
-        }
-
-        return userInfo;
+        return userInfoRepository.findByEmail(email).orElse(null);
     }
 
-    public void createUserProfile(UserInfo userInfo) throws NoSuchAlgorithmException {
-        UserInfoRepository.createUserProfile(userInfo.getUsername(),
+    public void createUserProfile(UserInfo userInfo) {
+        userInfoRepository.createUserProfile(userInfo.getUsername(),
                 userInfo.getFirstName(), userInfo.getLastName(),
-                userInfo.getEmail(), Md5Util.getInstance().getMd5Hash(userInfo.getPassword()));
+                userInfo.getEmail(), passwordEncoder.encode(userInfo.getPassword()));
     }
 
-    public void deleteByUsernamePassword(String username, String password) throws NoSuchAlgorithmException {
-        UserInfoRepository.deleteByUsernamePassword(username, Md5Util.getInstance().getMd5Hash(password));
+    public void updateEncodedPassword(String username, String encodedPassword) {
+        userInfoRepository.updatePassword(username, encodedPassword);
     }
 }

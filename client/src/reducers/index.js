@@ -7,10 +7,10 @@ import {
     filterProductsReducer, filterAttributesReducer,
     filterQueryReducer, tabsDataReducer,
     cartTotalReducer, savedSortedListReducer,
-    shippingAddressReducer, paymentInfoReducer,
+    shippingAddressReducer,
     shippingOptionReducer, deliveryChargesReducer,
     paymentResponseReducer, signInReducer, signUpReducer,
-    googleAuthReducer, searchKeywordReducer
+    searchKeywordReducer
 } from "./screens/commonScreenReducer";
 
 import {tabHoverEventReducer} from "./events/eventReducer";
@@ -39,11 +39,9 @@ export default combineReducers({
     cartTotalReducer,
     savedSortedListReducer,
     shippingAddressReducer,
-    paymentInfoReducer,
     shippingOptionReducer,
     deliveryChargesReducer,
     paymentResponseReducer,
-    googleAuthReducer,
     searchKeywordReducer,
     clearFiltersReducer
 });

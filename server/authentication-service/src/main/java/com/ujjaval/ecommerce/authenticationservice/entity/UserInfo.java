@@ -19,10 +19,13 @@ public class UserInfo {
 
     private String lastName;
 
+    @Column(unique = true, nullable = false)
     private String username;
 
+    @Column(nullable = false)
     private String password;
 
+    @Column(unique = true, nullable = false)
     private String email;
 
     public UserInfo(String firstName, String lastName, String username, String password, String email) {

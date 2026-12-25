@@ -5,7 +5,9 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.util.ArrayList;
+import java.util.List;
 
+/** Per-seller document holding the high-volume data: message threads, reviews and notifications. */
 @Getter
 @Setter
 @NoArgsConstructor
@@ -14,12 +16,17 @@ import java.util.ArrayList;
 @Document
 public class SellerBulkInfo {
 
+    /** Same value as SellerInfo.id. */
     @Id
     private int id;
 
-    private SellerMessage sellerMessage;
+    private SellerMessage sellerMessage = new SellerMessage();
 
-    private ArrayList<SellerReview> sellerReview;
+    private List<SellerReview> sellerReview = new ArrayList<>();
 
-    private ArrayList<SellerAccountNotification> sellerAccountNotification;
+    private List<SellerAccountNotification> sellerAccountNotification = new ArrayList<>();
+
+    public SellerBulkInfo(int id) {
+        this.id = id;
+    }
 }

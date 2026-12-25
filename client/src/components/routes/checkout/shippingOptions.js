@@ -11,6 +11,7 @@ import {useDispatch, useSelector} from "react-redux";
 import CircularProgress from '@material-ui/core/CircularProgress';
 import {
     DELIVERY_CHARGES,
+    RESET_SHIPPING_OPTION,
     SHIPPING_OPTION_CONFIRMED
 } from "../../../actions/types";
 import {MONTHS} from "../../../constants/constants";
@@ -27,6 +28,7 @@ const useStyles = makeStyles((theme) => ({
     }
 }));
 
+// Must match server/payment-service/.../model/ShippingOption.java, which is what the customer is charged.
 const deliveryPrices = {
     "free": 0,
     "premium": 10,
@@ -59,6 +61,14 @@ export function ShippingOptions() {
     const shoppingBagProducts = useSelector(state => state.shoppingBagProductReducer)
     const dispatch = useDispatch()
     const [shippingOptionState, setShippingOptionState] = React.useState( {value: 'free', submitted: false})
+    const confirmedOption = useSelector(state => state.shippingOptionReducer)
+
+    // If the option is un-confirmed elsewhere (e.g. the address was edited), show the choices again.
+    React.useEffect(() => {
+        if (!confirmedOption.submitted) {
+            setShippingOptionState(state => state.submitted ? {...state, submitted: false} : state)
+        }
+    }, [confirmedOption.submitted])
 
     const handleRadioBtnChange = (event) => {
         log.info(`event.target.value = ${event.target.value}`)
@@ -94,6 +104,7 @@ export function ShippingOptions() {
         dispatch({
             type: SHIPPING_OPTION_CONFIRMED,
             payload: {
+                key: selectedOption,
                 estimatedDate: getEstimatedDeliveryDate(shippingOptionsData[selectedOption].estimatedDays),
                 price: shippingOptionsData[selectedOption].price,
                 deliveryType: shippingOptionsData[selectedOption].label,
@@ -104,6 +115,8 @@ export function ShippingOptions() {
 
     const editBtnHandler = () => {
         setShippingOptionState({value: shippingOptionState.value, submitted: false})
+        // Un-confirm the option so the order cannot be placed until it is confirmed again.
+        dispatch({type: RESET_SHIPPING_OPTION})
     }
 
     const getEstimatedDeliveryDate = (estimatedDays) => {

@@ -20,10 +20,6 @@ public interface UserInfoRepository extends JpaRepository<UserInfo, Integer> {
             nativeQuery = true)
     Optional<UserInfo> findByEmail(@Param("EMAIL") String EMAIL);
 
-    @Query(value = "DELETE FROM user_info where username = :USERNAME and password = :PASSWORD",
-            nativeQuery = true)
-    void deleteByUsernamePassword(@Param("USERNAME") String USERNAME, @Param("PASSWORD") String PASSWORD);
-
     @Modifying
     @Transactional
     @Query(value = "INSERT INTO user_info (username, first_name, last_name, email, password) " +
@@ -32,4 +28,8 @@ public interface UserInfoRepository extends JpaRepository<UserInfo, Integer> {
                            @Param("LASTNAME") String LASTNAME, @Param("EMAIL") String EMAIL,
                            @Param("PASSWORD") String PASSWORD);
 
+    @Modifying
+    @Transactional
+    @Query(value = "UPDATE user_info SET password = :PASSWORD WHERE username = :USERNAME", nativeQuery = true)
+    void updatePassword(@Param("USERNAME") String USERNAME, @Param("PASSWORD") String PASSWORD);
 }

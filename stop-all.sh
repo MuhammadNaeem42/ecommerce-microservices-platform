@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-
-# Stop and delete the containers
-docker-compose down
-
-# Deleting network
-docker network rm spring-cloud-microservices
+# Stops and removes the containers. Database volumes are kept; add -v to delete them too.
+set -euo pipefail
+cd "$(dirname "$0")"
+docker compose down "$@"

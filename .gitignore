@@ -13,6 +13,7 @@
 
 # production
 /build
+client/build/
 
 # misc
 .DS_Store
@@ -34,3 +35,7 @@ server/common-data-service/src/main/resources/static/images/
 server/authentication-service/.idea/
 server/common-data-service/.idea/
 server/seller-account-service/.idea/
+
+# build output of every service
+**/target/
+client/yarn-error.log

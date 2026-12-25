@@ -1,9 +1,12 @@
 package com.ujjaval.ecommerce.selleraccountservice.entity.nosql;
 
-import lombok.*;
+import lombok.Getter;
+import lombok.Setter;
+import lombok.ToString;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Getter
@@ -11,10 +14,10 @@ import java.util.Map;
 @ToString
 public class SellerMessage {
 
-    private Map<Integer, ArrayList<SellerMessageDetails>> msgThreadMap;
+    /** Thread id to the messages of that thread, oldest first. Keys are strings because Mongo keys must be. */
+    private Map<String, List<SellerMessageDetails>> msgThreadMap = new LinkedHashMap<>();
 
-    public SellerMessage() {
-
-        msgThreadMap = new HashMap<>();
+    public List<SellerMessageDetails> thread(String threadId) {
+        return msgThreadMap.computeIfAbsent(threadId, k -> new ArrayList<>());
     }
 }

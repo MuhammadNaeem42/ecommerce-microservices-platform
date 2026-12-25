@@ -3,6 +3,7 @@ import log from "loglevel";
 import {Grid, IconButton, Menu} from "@material-ui/core";
 import MenuItem from "@material-ui/core/MenuItem";
 import BagButton from "./bagButton";
+import ReceiptIcon from '@material-ui/icons/Receipt';
 
 export default function MobileMenu(props) {
 
@@ -31,6 +32,19 @@ export default function MobileMenu(props) {
                     </Grid>
                 </Grid>
             </MenuItem>
+            {props.ordersBtnHandler ?
+                <MenuItem onClick={props.ordersBtnHandler} style={{padding: "0 0.7rem 0 0"}}>
+                    <Grid container alignItems="center">
+                        <Grid item>
+                            <IconButton color="inherit">
+                                <ReceiptIcon/>
+                            </IconButton>
+                        </Grid>
+                        <Grid item>
+                            <p>My Orders</p>
+                        </Grid>
+                    </Grid>
+                </MenuItem> : null}
             <MenuItem onClick={props.bagBtnHandler} style={{padding: "0 0.7rem 0 0"}}>
                 <Grid container alignItems="center">
                     <Grid item xs={7}>

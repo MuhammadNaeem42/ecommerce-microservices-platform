@@ -10,6 +10,7 @@ import lombok.*;
 public class SellerMessageDetails {
     private int msgSeqNum;
 
+    /** 0 = unread, 1 = read. */
     private int status;
 
     private String msgBody;

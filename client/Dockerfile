@@ -1,21 +1,12 @@
-# Base Package
-FROM node:14
+# Development image: runs the CRA dev server (docker compose mounts ./client over /usr/src/app).
+# react-scripts 3.x (webpack 4) needs Node 16 or older.
+FROM node:16
 
-
-# Create app directory
 WORKDIR /usr/src/app
 
-# Install app dependencies
-# A wildcard is used to ensure both package.json AND package-lock.json are copied
-# where available (npm@5+)
-COPY ./client/package*.json ./
+COPY ./client/package.json ./client/yarn.lock ./
+RUN yarn install --frozen-lockfile --ignore-engines --network-timeout 600000
 
-RUN npm install
+COPY ./client .
 
-# Bundle app source
-COPY . .
-
-#RUN yarn install
-
-# Initiate npm start
-CMD [ "npm", "run-script", "start_docker_dev" ]
+CMD [ "yarn", "start_docker_dev" ]

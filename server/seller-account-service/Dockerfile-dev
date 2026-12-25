@@ -1,0 +1,26 @@
+# Docker multi-stage build
+
+# 1. Building the App with Maven
+FROM maven:3.9-eclipse-temurin-11
+
+ADD ./server/seller-account-service /seller_account_service_staging
+
+WORKDIR /seller_account_service_staging
+
+# Just echo so we can see, if everything is there
+RUN ls -l
+
+# Run Maven build
+RUN mvn clean install -DskipTests
+
+# 2. Just using the build artifact and then removing the build-container
+FROM eclipse-temurin:11-jre
+
+VOLUME /tmp
+
+# Add Spring Boot seller-account-service.jar to Container
+COPY --from=0 /seller_account_service_staging/target/seller-account-service.jar seller-account-service.jar
+
+# Fire up our Spring Boot app by default
+CMD ["sh", "-c", "java -Dserver.port=$PORT -Xmx300m -Xss512k -XX:CICompilerCount=2 -Dfile.encoding=UTF-8 -XX:+UseContainerSupport -Dspring.profiles.active=$ACTIVE_PROFILE -Djava.security.egd=file:/dev/./urandom -jar seller-account-service.jar" ]
+

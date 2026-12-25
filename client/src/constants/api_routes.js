@@ -5,3 +5,6 @@ export const PRODUCT_BY_CATEGORY_DATA_API = "/products";
 export const SEARCH_SUGGESTION_API = "/search-suggestion?q=";
 export const DEFAULT_SEARCH_SUGGESTION_API = "/default-search-suggestion";
 export const FILTER_ATTRIBUTES_API = "/filter";
+export const CREATE_PAYMENT_INTENT_API = "/payment/intent";
+export const CONFIRM_PAYMENT_API = "/payment/confirm";
+export const ORDERS_API = "/orders";

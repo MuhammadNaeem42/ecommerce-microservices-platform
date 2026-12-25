@@ -11,18 +11,14 @@ import {
     CART_TOTAL,
     SAVE_SORT_LIST,
     SHIPPING_ADDRESS_CONFIRMED,
-    PAYMENT_INFO_CONFIRMED,
     SHIPPING_OPTION_CONFIRMED,
     PAYMENT_RESPONSE,
     DELIVERY_CHARGES,
     HANDLE_SIGN_IN,
     HANDLE_SIGN_IN_ERROR,
-    HANDLE_GOOGLE_AUTH_SIGN_IN,
-    HANDLE_GOOGLE_AUTH_SIGN_OUT,
     HANDLE_SIGN_OUT,
     HANDLE_SIGN_UP_ERROR,
     RESET_SIGN_UP,
-    SET_GOOGLE_AUTH,
     RESET_SIGN_IN_ERROR,
     RESET_PAYMENT_RESPONSE_ERROR,
     PAYMENT_RESPONSE_ERROR,
@@ -57,31 +53,7 @@ export const signInReducer = (state
         case RESET_SIGN_IN_ERROR:
             return {...state, errorMsg: null};
         case HANDLE_SIGN_OUT:
-            _.omit(state, 'tokenId', 'errorMsg')
-            return {...state, isSignedIn: false, firstName: null};
-        default:
-            return state;
-    }
-};
-
-export const googleAuthReducer = (state
-                                      = {isSignedInUsingOAuth: null, firstName: null, oAuth: null}, action) => {
-    switch (action.type) {
-        case SET_GOOGLE_AUTH:
-            return {
-                ...state,
-                isSignedInUsingOAuth: action.payload.oAuth.isSignedIn.get(),
-                firstName: action.payload.firstName,
-                oAuth: action.payload.oAuth
-            };
-        case HANDLE_GOOGLE_AUTH_SIGN_IN:
-            return {
-                ...state, isSignedInUsingOAuth: true,
-                firstName: action.payload.firstName,
-                oAuth: action.payload.oAuth
-            };
-        case HANDLE_GOOGLE_AUTH_SIGN_OUT:
-            return {...state, isSignedInUsingOAuth: false, firstName: null};
+            return {..._.omit(state, 'tokenId', 'errorMsg'), isSignedIn: false, firstName: null};
         default:
             return state;
     }
@@ -230,15 +202,6 @@ export const shippingAddressReducer = (state
     }
 };
 
-export const paymentInfoReducer = (state = {values: null, submitted: false}, action) => {
-    switch (action.type) {
-        case PAYMENT_INFO_CONFIRMED:
-            return action.payload
-        default:
-            return state;
-    }
-};
-
 export const shippingOptionReducer = (state = INITIAL_SHIPPING_OPTION_STATE, action) => {
     switch (action.type) {
         case SHIPPING_OPTION_CONFIRMED:
@@ -250,17 +213,18 @@ export const shippingOptionReducer = (state = INITIAL_SHIPPING_OPTION_STATE, act
     }
 };
 
+/** Holds the finished order returned by the payment service, or the last checkout error. */
 export const paymentResponseReducer = (state
-                                           = {error: false, errorMsg: null, timestamp: null}, action) => {
+                                           = {error: false, errorMsg: null, timestamp: null, order: null}, action) => {
     switch (action.type) {
         case PAYMENT_RESPONSE:
-            return action.payload
+            return {error: false, errorMsg: null, timestamp: Date.now(), order: action.payload}
         case PAYMENT_RESPONSE_ERROR:
             return {...state, error: true, errorMsg: action.payload.errorMsg, timestamp: Date.now()};
         case RESET_PAYMENT_RESPONSE_ERROR:
             return {...state, error: false, errorMsg: null, timestamp: null}
         case RESET_PAYMENT_RESPONSE:
-            return {error: false, errorMsg: null, timestamp: null}
+            return {error: false, errorMsg: null, timestamp: null, order: null}
         default:
             return state;
     }

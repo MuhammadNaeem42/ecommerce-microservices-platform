@@ -174,10 +174,6 @@ function ShoppingBag(props) {
                                 {product.name}
                             </Grid>
 
-                            <Grid item style={{fontSize: "0.85rem", color: "#94969f"}}>
-                                Sold by
-                            </Grid>
-
                             <Grid item>
                                 <DropdownSection
                                     attrList={getQuantityList(id)}
