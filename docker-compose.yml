@@ -1,6 +1,8 @@
 # Start everything with:  cp .env.example .env  (fill in the values)  &&  ./start-all.sh
 # Requires Docker Compose v2 ("docker compose").
 
+name: ecommerce-microservices-platform
+
 services:
   mysql-db:
     image: mysql:8.0

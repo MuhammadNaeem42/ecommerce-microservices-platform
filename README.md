@@ -36,6 +36,8 @@ seller services verify it to know who the user is.
 Requirements: Docker with Compose v2.
 
 ```bash
+git clone https://github.com/MuhammadNaeem42/ecommerce-microservices-platform.git
+cd ecommerce-microservices-platform
 cp .env.example .env     # then fill in the values (see below)
 ./start-all.sh           # builds and starts everything
 ```
