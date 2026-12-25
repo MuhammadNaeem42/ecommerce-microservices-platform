@@ -1,0 +1,64 @@
+import { createBrowserRouter } from 'react-router';
+import StoreLayout from './components/layout/StoreLayout';
+import RouteError from './components/RouteError';
+import { RequireAdmin, RequireAuth } from './components/RequireAuth';
+import HomePage from './pages/HomePage';
+import ProductListPage from './pages/ProductListPage';
+import ProductPage from './pages/ProductPage';
+import BagPage from './pages/BagPage';
+import NotFoundPage from './pages/NotFoundPage';
+import { SignInPage, SignUpPage } from './pages/AuthPages';
+
+// Checkout (Stripe) and the admin panel load on demand so shoppers download less.
+const lazyPage = (load, name = 'default') => async () => ({ Component: (await load())[name] });
+
+export const router = createBrowserRouter([
+  {
+    element: <StoreLayout />,
+    errorElement: <RouteError />,
+    children: [
+      {
+        errorElement: <RouteError />,
+        children: [
+          { index: true, element: <HomePage /> },
+          { path: 'products', element: <ProductListPage /> },
+          { path: 'products/:id', element: <ProductPage /> },
+          { path: 'bag', element: <BagPage /> },
+          { path: 'checkout', lazy: lazyPage(() => import('./pages/CheckoutPage')) },
+          { path: 'order-confirmation', lazy: lazyPage(() => import('./pages/OrderConfirmationPage')) },
+          { path: 'signin', element: <SignInPage /> },
+          { path: 'signup', element: <SignUpPage /> },
+          {
+            element: <RequireAuth />,
+            children: [
+              { path: 'orders', lazy: lazyPage(() => import('./pages/OrdersPage')) },
+              { path: 'orders/:id', lazy: lazyPage(() => import('./pages/OrdersPage'), 'OrderDetailPage') },
+            ],
+          },
+          { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+    ],
+  },
+  {
+    path: 'admin',
+    element: <RequireAdmin />,
+    errorElement: <RouteError />,
+    children: [
+      {
+        lazy: lazyPage(() => import('./pages/admin/AdminLayout')),
+        children: [
+          { index: true, lazy: lazyPage(() => import('./pages/admin/DashboardPage')) },
+          { path: 'products', lazy: lazyPage(() => import('./pages/admin/ProductsPage')) },
+          { path: 'products/new', lazy: lazyPage(() => import('./pages/admin/ProductFormPage')) },
+          { path: 'products/:id', lazy: lazyPage(() => import('./pages/admin/ProductFormPage')) },
+          { path: 'catalog', lazy: lazyPage(() => import('./pages/admin/CatalogSetupPage')) },
+          { path: 'homepage', lazy: lazyPage(() => import('./pages/admin/BannersPage')) },
+          { path: 'orders', lazy: lazyPage(() => import('./pages/admin/OrdersPage')) },
+          { path: 'orders/:id', lazy: lazyPage(() => import('./pages/admin/OrderDetailPage')) },
+          { path: 'users', lazy: lazyPage(() => import('./pages/admin/UsersPage')) },
+        ],
+      },
+    ],
+  },
+]);
