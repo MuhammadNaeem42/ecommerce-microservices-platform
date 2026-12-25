@@ -1,0 +1,288 @@
+package com.ujjaval.ecommerce.commondataservice.service;
+
+import com.ujjaval.ecommerce.commondataservice.dto.CatalogDtos.*;
+import com.ujjaval.ecommerce.commondataservice.entity.*;
+import com.ujjaval.ecommerce.commondataservice.exception.ApiException;
+import com.ujjaval.ecommerce.commondataservice.repository.*;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
+
+/** Catalog changes made in the admin panel. Every change invalidates the storefront cache. */
+@Service
+@Transactional
+public class AdminCatalogService {
+
+    public enum Kind { DEPARTMENT, CATEGORY, BRAND }
+
+    private static final int MAX_PAGE_SIZE = 100;
+
+    private final ProductRepository products;
+    private final DepartmentRepository departments;
+    private final CategoryRepository categories;
+    private final BrandRepository brands;
+    private final BannerRepository banners;
+    private final CatalogCache cache;
+
+    public AdminCatalogService(ProductRepository products, DepartmentRepository departments,
+                               CategoryRepository categories, BrandRepository brands, BannerRepository banners,
+                               CatalogCache cache) {
+        this.products = products;
+        this.departments = departments;
+        this.categories = categories;
+        this.brands = brands;
+        this.banners = banners;
+        this.cache = cache;
+    }
+
+    // ---- departments, categories, brands ----
+
+    @Transactional(readOnly = true)
+    public List<TaxonomyView> listTaxonomy(Kind kind) {
+        return repository(kind).findAllByOrderByPositionAscNameAsc().stream()
+                .map(t -> view(t, usage(kind).applyAsLong(t.getId()))).toList();
+    }
+
+    public TaxonomyView createTaxonomy(Kind kind, TaxonomyRequest request) {
+        TaxonomyRepository<? extends Taxonomy> repo = repository(kind);
+        String name = request.name().trim();
+        ensureNameFree(repo, name, null);
+        Taxonomy entity = newInstance(kind).get();
+        apply(entity, request, repo);
+        return view(save(kind, entity), 0);
+    }
+
+    public TaxonomyView updateTaxonomy(Kind kind, Long id, TaxonomyRequest request) {
+        TaxonomyRepository<? extends Taxonomy> repo = repository(kind);
+        Taxonomy entity = repo.findById(id).orElseThrow(() -> notFound(kind));
+        ensureNameFree(repo, request.name().trim(), id);
+        apply(entity, request, repo);
+        cache.invalidate();
+        return view(entity, usage(kind).applyAsLong(id));
+    }
+
+    public void deleteTaxonomy(Kind kind, Long id) {
+        TaxonomyRepository<? extends Taxonomy> repo = repository(kind);
+        if (!repo.existsById(id)) {
+            throw notFound(kind);
+        }
+        long used = usage(kind).applyAsLong(id);
+        if (used > 0) {
+            throw new ApiException(HttpStatus.CONFLICT, "It is used by " + used + " product(s). Move or delete those first.");
+        }
+        repo.deleteById(id);
+        cache.invalidate();
+    }
+
+    // ---- products ----
+
+    @Transactional(readOnly = true)
+    public PageResponse<AdminProductRow> listProducts(String q, Boolean active, Integer maxStock, int page, int size) {
+        // includeInactive = true: the admin list shows hidden products too.
+        Specification<Product> spec = new ProductFilter(Set.of(), Set.of(), Set.of(), Set.of(),
+                q == null ? "" : q.trim(), true).specification();
+        if (active != null) {
+            spec = spec.and((root, cq, cb) -> cb.equal(root.get("active"), active));
+        }
+        if (maxStock != null) {
+            spec = spec.and((root, cq, cb) -> cb.lessThanOrEqualTo(root.get("stock"), maxStock));
+        }
+        Page<Product> result = products.findAll(spec, PageRequest.of(Math.max(page, 0),
+                Math.min(Math.max(size, 1), MAX_PAGE_SIZE), Sort.by(Sort.Order.desc("updatedAt"), Sort.Order.desc("id"))));
+        return new PageResponse<>(result.getContent().stream().map(AdminCatalogService::row).toList(),
+                result.getTotalElements(), result.getNumber(), result.getSize());
+    }
+
+    @Transactional(readOnly = true)
+    public AdminProductDetail getProduct(Long id) {
+        return detail(products.findDetailedById(id).orElseThrow(this::productNotFound));
+    }
+
+    public AdminProductDetail createProduct(ProductRequest request) {
+        Product product = new Product();
+        apply(product, request);
+        products.save(product);
+        cache.invalidate();
+        return detail(product);
+    }
+
+    public AdminProductDetail updateProduct(Long id, ProductRequest request) {
+        Product product = products.findDetailedById(id).orElseThrow(this::productNotFound);
+        apply(product, request);
+        cache.invalidate();
+        return detail(product);
+    }
+
+    /**
+     * Deletes the product. Orders keep their own copy of name, price and image, so order history is not
+     * affected. Use "active = false" instead to hide a product but keep it for later.
+     */
+    public void deleteProduct(Long id) {
+        if (!products.existsById(id)) {
+            throw productNotFound();
+        }
+        products.deleteById(id);
+        cache.invalidate();
+    }
+
+    @Transactional(readOnly = true)
+    public InventorySummary inventory(int threshold) {
+        List<AdminProductRow> low = products.findByActiveTrueAndStockLessThanEqualOrderByStockAscNameAsc(threshold,
+                PageRequest.of(0, 10)).stream().map(AdminCatalogService::row).toList();
+        return new InventorySummary(products.count(), products.countByActiveTrue(),
+                products.countByActiveTrueAndStock(0), products.countByActiveTrueAndStockLessThanEqual(threshold),
+                threshold, low);
+    }
+
+    // ---- banners ----
+
+    @Transactional(readOnly = true)
+    public List<AdminBannerView> listBanners() {
+        return banners.findAllByOrderByPositionAscIdAsc().stream().map(AdminCatalogService::view).toList();
+    }
+
+    public AdminBannerView createBanner(BannerRequest request) {
+        Banner banner = new Banner();
+        apply(banner, request);
+        banners.save(banner);
+        cache.invalidate();
+        return view(banner);
+    }
+
+    public AdminBannerView updateBanner(Long id, BannerRequest request) {
+        Banner banner = banners.findById(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Banner not found."));
+        apply(banner, request);
+        cache.invalidate();
+        return view(banner);
+    }
+
+    public void deleteBanner(Long id) {
+        if (!banners.existsById(id)) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "Banner not found.");
+        }
+        banners.deleteById(id);
+        cache.invalidate();
+    }
+
+    // ---- helpers ----
+
+    private void apply(Product product, ProductRequest r) {
+        product.setName(r.name().trim());
+        product.setDescription(r.description() == null || r.description().isBlank() ? null : r.description().trim());
+        product.setBrand(brands.findById(r.brandId())
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected brand no longer exists.")));
+        product.setDepartment(departments.findById(r.departmentId())
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected department no longer exists.")));
+        product.setCategory(categories.findById(r.categoryId())
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected category no longer exists.")));
+        product.setPrice(r.price());
+        product.setStock(r.stock());
+        product.setImages(r.images().stream().map(String::trim).toList());
+        product.setActive(r.active());
+    }
+
+    private static void apply(Banner banner, BannerRequest r) {
+        banner.setTitle(blankToNull(r.title()));
+        banner.setSubtitle(blankToNull(r.subtitle()));
+        banner.setImageUrl(r.imageUrl().trim());
+        banner.setLinkUrl(blankToNull(r.linkUrl()));
+        banner.setPosition(r.position());
+        banner.setActive(r.active());
+    }
+
+    private static void apply(Taxonomy entity, TaxonomyRequest r, TaxonomyRepository<? extends Taxonomy> repo) {
+        String name = r.name().trim();
+        if (!name.equals(entity.getName())) {
+            entity.setName(name);
+            String current = entity.getSlug();
+            entity.setSlug(Slugs.unique(name, s -> !s.equals(current) && repo.existsBySlug(s)));
+        }
+        entity.setImageUrl(blankToNull(r.imageUrl()));
+        entity.setFeatured(r.featured());
+        entity.setPosition(r.position());
+    }
+
+    private static void ensureNameFree(TaxonomyRepository<? extends Taxonomy> repo, String name, Long ownId) {
+        repo.findByNameIgnoreCase(name).filter(existing -> !existing.getId().equals(ownId)).ifPresent(existing -> {
+            throw new ApiException(HttpStatus.CONFLICT, "\"" + existing.getName() + "\" already exists.");
+        });
+    }
+
+    private Taxonomy save(Kind kind, Taxonomy entity) {
+        Taxonomy saved = switch (kind) {
+            case DEPARTMENT -> departments.save((Department) entity);
+            case CATEGORY -> categories.save((Category) entity);
+            case BRAND -> brands.save((Brand) entity);
+        };
+        cache.invalidate();
+        return saved;
+    }
+
+    private TaxonomyRepository<? extends Taxonomy> repository(Kind kind) {
+        return switch (kind) {
+            case DEPARTMENT -> departments;
+            case CATEGORY -> categories;
+            case BRAND -> brands;
+        };
+    }
+
+    private ToLongFunction<Long> usage(Kind kind) {
+        return switch (kind) {
+            case DEPARTMENT -> products::countByDepartmentId;
+            case CATEGORY -> products::countByCategoryId;
+            case BRAND -> products::countByBrandId;
+        };
+    }
+
+    private static Supplier<Taxonomy> newInstance(Kind kind) {
+        return switch (kind) {
+            case DEPARTMENT -> Department::new;
+            case CATEGORY -> Category::new;
+            case BRAND -> Brand::new;
+        };
+    }
+
+    private static ApiException notFound(Kind kind) {
+        String label = kind.name().charAt(0) + kind.name().substring(1).toLowerCase(Locale.ROOT);
+        return new ApiException(HttpStatus.NOT_FOUND, label + " not found.");
+    }
+
+    private ApiException productNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "Product not found.");
+    }
+
+    private static TaxonomyView view(Taxonomy t, long count) {
+        return new TaxonomyView(t.getId(), t.getName(), t.getSlug(), t.getImageUrl(), t.isFeatured(), t.getPosition(), count);
+    }
+
+    private static AdminBannerView view(Banner b) {
+        return new AdminBannerView(b.getId(), b.getTitle(), b.getSubtitle(), b.getImageUrl(), b.getLinkUrl(),
+                b.getPosition(), b.isActive());
+    }
+
+    static AdminProductRow row(Product p) {
+        return new AdminProductRow(p.getId(), p.getName(), p.getBrand().getName(), p.getDepartment().getName(),
+                p.getCategory().getName(), p.getPrice(), p.getStock(), p.getSoldCount(), p.isActive(),
+                p.primaryImage(), p.getUpdatedAt());
+    }
+
+    private static AdminProductDetail detail(Product p) {
+        return new AdminProductDetail(p.getId(), p.getName(), p.getDescription(), p.getBrand().getId(),
+                p.getDepartment().getId(), p.getCategory().getId(), p.getPrice(), p.getStock(), p.getSoldCount(),
+                p.isActive(), List.copyOf(p.getImages()), p.getCreatedAt(), p.getUpdatedAt());
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+}
