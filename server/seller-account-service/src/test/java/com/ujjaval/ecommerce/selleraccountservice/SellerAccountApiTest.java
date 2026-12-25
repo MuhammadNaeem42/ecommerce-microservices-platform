@@ -1,17 +1,17 @@
 package com.ujjaval.ecommerce.selleraccountservice;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
 import com.ujjaval.ecommerce.selleraccountservice.dao.nosql.SellerBulkInfoRepository;
 import com.ujjaval.ecommerce.selleraccountservice.dao.sql.SellerInfoRepository;
 import com.ujjaval.ecommerce.selleraccountservice.entity.nosql.SellerBulkInfo;
 import io.jsonwebtoken.Jwts;
-import io.jsonwebtoken.SignatureAlgorithm;
+import io.jsonwebtoken.security.Keys;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -38,13 +38,11 @@ class SellerAccountApiTest {
     @Autowired
     private MockMvc mvc;
 
-    @Autowired
-    private ObjectMapper objectMapper;
 
     @Autowired
     private SellerInfoRepository sellerInfoRepository;
 
-    @MockBean
+    @MockitoBean
     private SellerBulkInfoRepository bulkRepository;
 
     private final Map<Integer, SellerBulkInfo> mongo = new HashMap<>();
@@ -115,7 +113,7 @@ class SellerAccountApiTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"subject\":\"Sizing\",\"body\":\"Does M fit?\"}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        String threadId = objectMapper.readTree(body).get("threadId").asText();
+        String threadId = JsonPath.<String>read(body, "$.threadId");
 
         mvc.perform(post("/sellers/" + id + "/messages").header("Authorization", bearer("alice"))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -149,7 +147,7 @@ class SellerAccountApiTest {
 
     private int createSeller(String user, String company) throws Exception {
         String body = create(user, company).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(body).get("id").asInt();
+        return JsonPath.<Integer>read(body, "$.id");
     }
 
     private ResultActions create(String user, String company) throws Exception {
@@ -163,8 +161,8 @@ class SellerAccountApiTest {
     }
 
     private static String bearer(String username) {
-        return "Bearer " + Jwts.builder().setSubject(username)
-                .setExpiration(new Date(System.currentTimeMillis() + 3_600_000))
-                .signWith(SignatureAlgorithm.HS256, SECRET.getBytes(StandardCharsets.UTF_8)).compact();
+        return "Bearer " + Jwts.builder().subject(username)
+                .expiration(new Date(System.currentTimeMillis() + 3_600_000))
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
     }
 }

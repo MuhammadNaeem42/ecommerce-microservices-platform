@@ -36,7 +36,7 @@ public class SellerAccountDataServiceImpl implements SellerAccountDataService {
         SellerInfo seller = new SellerInfo();
         seller.setUsername(username);
         seller.setCompanyName(request.getCompanyName().trim());
-        seller.setAccountType(request.getAccountType());
+        seller.setAccountType(request.getAccountType() == null ? 0 : request.getAccountType());
         seller.setLastLoginTime(Instant.now());
         seller = sellerInfoRepository.save(seller);
 
@@ -64,7 +64,7 @@ public class SellerAccountDataServiceImpl implements SellerAccountDataService {
     public SellerInfo updateSeller(int sellerId, String username, CreateSellerRequest request) {
         SellerInfo seller = requireOwner(sellerId, username);
         seller.setCompanyName(request.getCompanyName().trim());
-        seller.setAccountType(request.getAccountType());
+        seller.setAccountType(request.getAccountType() == null ? 0 : request.getAccountType());
         return sellerInfoRepository.save(seller);
     }
 
@@ -99,7 +99,7 @@ public class SellerAccountDataServiceImpl implements SellerAccountDataService {
     public SellerAccountNotification addNotification(int sellerId, NotificationRequest request) {
         findSellerById(sellerId);
         SellerBulkInfo bulk = bulkInfo(sellerId);
-        SellerAccountNotification notification = new SellerAccountNotification(request.getSeverityLevel(), false,
+        SellerAccountNotification notification = new SellerAccountNotification(request.getSeverityLevel() == null ? 0 : request.getSeverityLevel(), false,
                 request.getNotificationMsg().trim(), now());
         bulk.getSellerAccountNotification().add(notification);
         sellerBulkInfoRepository.save(bulk);
