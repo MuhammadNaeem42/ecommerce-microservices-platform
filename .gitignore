@@ -24,7 +24,7 @@ client/.env.test.local
 client/.env.production.local
 .idea/
 node_modules/
-package-lock.json
+# client/package-lock.json is committed: npm ci in Docker and CI needs it.
 
 client/npm-debug.log*
 client/yarn-debug.log*

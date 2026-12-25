@@ -1,7 +1,9 @@
 **/node_modules
 **/target
+**/dist
 **/.git
 **/.idea
+**/.vscode
 **/.DS_Store
-client/build
+**/*.log
 .env

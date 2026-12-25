@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds and starts MySQL, Redis, MongoDB, all Spring Boot services and the React client.
+# Builds and starts MySQL, Redis, MongoDB, the Spring Boot services and the web front end (http://localhost:3000).
 set -euo pipefail
 cd "$(dirname "$0")"
 
