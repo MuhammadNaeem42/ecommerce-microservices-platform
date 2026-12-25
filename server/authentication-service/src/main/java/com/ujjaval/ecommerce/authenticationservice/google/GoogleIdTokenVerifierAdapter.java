@@ -24,12 +24,15 @@ public class GoogleIdTokenVerifierAdapter implements GoogleTokenVerifier {
     private static final Logger log = LoggerFactory.getLogger(GoogleIdTokenVerifierAdapter.class);
 
     private final GoogleIdTokenVerifier verifier;
+    private final String clientId;
 
     public GoogleIdTokenVerifierAdapter(@Value("${google.client-id:}") String clientId) {
         if (clientId == null || clientId.isBlank()) {
             log.warn("GOOGLE_AUTH_CLIENT_ID is not set: Google sign-in is disabled.");
             this.verifier = null;
+            this.clientId = null;
         } else {
+            this.clientId = clientId.trim();
             this.verifier = new GoogleIdTokenVerifier.Builder(new NetHttpTransport(), GsonFactory.getDefaultInstance())
                     .setAudience(Collections.singletonList(clientId.trim()))
                     .build();
@@ -39,6 +42,11 @@ public class GoogleIdTokenVerifierAdapter implements GoogleTokenVerifier {
     @Override
     public boolean isConfigured() {
         return verifier != null;
+    }
+
+    @Override
+    public String clientId() {
+        return clientId;
     }
 
     @Override

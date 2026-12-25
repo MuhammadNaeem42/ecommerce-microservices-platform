@@ -1,29 +1,27 @@
 package com.ujjaval.ecommerce.authenticationservice;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
 import com.ujjaval.ecommerce.authenticationservice.dao.UserInfoRepository;
+import com.ujjaval.ecommerce.authenticationservice.entity.UserInfo;
 import com.ujjaval.ecommerce.authenticationservice.google.GoogleProfile;
 import com.ujjaval.ecommerce.authenticationservice.google.GoogleTokenVerifier;
-import com.ujjaval.ecommerce.authenticationservice.util.JwtUtil;
-import com.ujjaval.ecommerce.authenticationservice.util.Md5Util;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -35,129 +33,180 @@ class AuthFlowTest {
     private MockMvc mvc;
 
     @Autowired
-    private ObjectMapper objectMapper;
+    private UserInfoRepository users;
 
     @Autowired
-    private UserInfoRepository repository;
+    private PasswordEncoder passwordEncoder;
 
-    @Autowired
-    private JwtUtil jwtUtil;
-
-    @MockBean
+    @MockitoBean
     private GoogleTokenVerifier googleTokenVerifier;
 
     @BeforeEach
     void clean() {
-        repository.deleteAll();
+        users.deleteAll();
         when(googleTokenVerifier.isConfigured()).thenReturn(true);
+        when(googleTokenVerifier.clientId()).thenReturn("test-client-id.apps.googleusercontent.com");
+    }
+
+    private String signup(String username, String email) throws Exception {
+        String body = mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"username":"%s","email":"%s","password":"correct horse","firstName":"%s","lastName":"Tester"}
+                        """.formatted(username, email, username)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return JsonPath.read(body, "$.token");
     }
 
     @Test
-    void signupStoresBcryptHashAndSignInReturnsJwt() throws Exception {
-        signup("jane", "s3cret:pass", "Jane@Example.com")
-                .andExpect(jsonPath("$.account_creation_status").value("success"));
+    void signupStoresBcryptHashAndReturnsToken() throws Exception {
+        String token = signup("jane", "Jane@Example.com");
+        UserInfo saved = users.findByUsername("jane").orElseThrow();
+        assertThat(saved.getEmail()).isEqualTo("jane@example.com");
+        assertThat(saved.getPassword()).startsWith("$2");
+        assertThat(saved.getRole().name()).isEqualTo("USER");
 
-        String stored = repository.findByUsername("jane").orElseThrow().getPassword();
-        assertThat(stored).startsWith("$2a$").doesNotContain("s3cret");
-        assertThat(repository.findByUsername("jane").orElseThrow().getEmail()).isEqualTo("jane@example.com");
-
-        // the password contains ':' which the old split(":") broke
-        String body = mvc.perform(post("/authenticate").header("Authorization", basic("jane", "s3cret:pass")))
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.firstName").value("Jane"))
-                .andReturn().getResponse().getContentAsString();
-        String jwt = objectMapper.readTree(body).get("jwt").asText();
-        assertThat(jwtUtil.extractUsername(jwt)).isEqualTo("jane");
+                .andExpect(jsonPath("$.username").value("jane"))
+                .andExpect(jsonPath("$.role").value("USER"));
     }
 
     @Test
-    void wrongPasswordAndUnknownUserAreRejected() throws Exception {
-        signup("jane", "correct-horse", "jane@example.com");
-        mvc.perform(post("/authenticate").header("Authorization", basic("jane", "wrong-pass")))
-                .andExpect(jsonPath("$.jwt").doesNotExist())
-                .andExpect(jsonPath("$.error").value("Incorrect username or password."));
-        mvc.perform(post("/authenticate").header("Authorization", basic("nobody", "whatever1")))
-                .andExpect(jsonPath("$.error").value("Username does not exist."));
-        mvc.perform(post("/authenticate"))
-                .andExpect(jsonPath("$.error").value("Username and password are required."));
+    void signupRejectsDuplicatesAndInvalidInput() throws Exception {
+        signup("jane", "jane@example.com");
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"username":"jane","email":"other@example.com","password":"correct horse","firstName":"J","lastName":"D"}
+                        """))
+                .andExpect(status().isConflict());
+        mvc.perform(post("/auth/signup").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"username":"x","email":"not-an-email","password":"short","firstName":"","lastName":"D"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.email").exists())
+                .andExpect(jsonPath("$.details.password").exists());
     }
 
     @Test
-    void signupValidatesInputAndDuplicates() throws Exception {
-        signup("jane", "short", "jane@example.com")
-                .andExpect(jsonPath("$.error_msg").value("Password must be 8 characters or more"));
-        signup("jane", "long-enough", "not-an-email")
-                .andExpect(jsonPath("$.error_msg").value("Invalid email address"));
-        signup("jane", "long-enough", "jane@example.com")
-                .andExpect(jsonPath("$.account_creation_status").value("success"));
-        signup("jane", "long-enough", "other@example.com")
-                .andExpect(jsonPath("$.error_msg").value("Username already exist"));
-        signup("janet", "long-enough", "JANE@example.com")
-                .andExpect(jsonPath("$.error_msg").value("Email already exist"));
+    void loginByUsernameOrEmailAndRejectWrongPassword() throws Exception {
+        signup("jane", "jane@example.com");
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"login\":\"jane\",\"password\":\"correct horse\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.token").isString());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"login\":\"JANE@example.com\",\"password\":\"correct horse\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"login\":\"jane\",\"password\":\"wrong password\"}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"login\":\"nobody\",\"password\":\"whatever1\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void legacyMd5PasswordStillWorksAndIsUpgradedToBcrypt() throws Exception {
-        repository.createUserProfile("old", "Old", "User", "old@example.com",
-                Md5Util.getInstance().getMd5Hash("legacy-pass"));
+    void legacyMd5PasswordIsAcceptedAndUpgradedToBcrypt() throws Exception {
+        UserInfo legacy = new UserInfo();
+        legacy.setUsername("old");
+        legacy.setEmail("old@example.com");
+        legacy.setFirstName("Old");
+        legacy.setLastName("User");
+        legacy.setPassword("5f4dcc3b5aa765d61d8327deb882cf99"); // md5("password")
+        users.save(legacy);
 
-        mvc.perform(post("/authenticate").header("Authorization", basic("old", "legacy-pass")))
-                .andExpect(jsonPath("$.jwt").isNotEmpty());
-
-        assertThat(repository.findByUsername("old").orElseThrow().getPassword()).startsWith("$2a$");
-
-        mvc.perform(post("/authenticate").header("Authorization", basic("old", "legacy-pass")))
-                .andExpect(jsonPath("$.jwt").isNotEmpty());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"login\":\"old\",\"password\":\"password\"}"))
+                .andExpect(status().isOk());
+        String upgraded = users.findByUsername("old").orElseThrow().getPassword();
+        assertThat(upgraded).startsWith("$2");
+        assertThat(passwordEncoder.matches("password", upgraded)).isTrue();
     }
 
     @Test
-    void googleSignInCreatesAccountThenReusesIt() throws Exception {
-        when(googleTokenVerifier.verify("good-token")).thenReturn(Optional.of(
-                new GoogleProfile("123", "Sam@Gmail.com", "Sam", "Lee")));
+    void adminEmailIsPromotedAndCanManageUsers() throws Exception {
+        String adminToken = signup("boss", "boss@example.com");
+        String userToken = signup("jane", "jane@example.com");
+        int janeId = users.findByUsername("jane").orElseThrow().getUserId();
+        int bossId = users.findByUsername("boss").orElseThrow().getUserId();
 
-        JsonNode first = googleSignIn("good-token", 200);
-        assertThat(first.get("firstName").asText()).isEqualTo("Sam");
-        assertThat(jwtUtil.extractUsername(first.get("jwt").asText())).isEqualTo("sam@gmail.com");
-        assertThat(repository.count()).isEqualTo(1);
+        mvc.perform(get("/admin/users").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/admin/users"))
+                .andExpect(status().isUnauthorized());
 
-        googleSignIn("good-token", 200);
-        assertThat(repository.count()).isEqualTo(1);
+        mvc.perform(get("/admin/users").param("q", "jan").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].username").value("jane"));
+        mvc.perform(get("/admin/users/stats").header("Authorization", "Bearer " + adminToken))
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.admins").value(1));
+
+        // disabling takes effect immediately: the old token stops working and sign-in is refused
+        mvc.perform(patch("/admin/users/" + janeId).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"disabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.disabled").value(true));
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"login\":\"jane\",\"password\":\"correct horse\"}"))
+                .andExpect(status().isForbidden());
+
+        // an admin cannot lock themselves out
+        mvc.perform(patch("/admin/users/" + bossId).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"USER\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(patch("/admin/users/" + bossId).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"disabled\":true}"))
+                .andExpect(status().isBadRequest());
+
+        // promote jane; her new sign-in carries the ADMIN role
+        mvc.perform(patch("/admin/users/" + janeId).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"disabled\":false,\"role\":\"ADMIN\"}"))
+                .andExpect(jsonPath("$.role").value("ADMIN"));
+        mvc.perform(post("/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"login\":\"jane\",\"password\":\"correct horse\"}"))
+                .andExpect(jsonPath("$.user.role").value("ADMIN"));
     }
 
     @Test
-    void googleSignInLinksExistingAccountByEmail() throws Exception {
-        signup("jane", "long-enough", "jane@example.com");
-        when(googleTokenVerifier.verify("jane-token")).thenReturn(Optional.of(
-                new GoogleProfile("9", "jane@example.com", "Jane", "Doe")));
+    void googleSignInCreatesAccountThenLinksByEmail() throws Exception {
+        when(googleTokenVerifier.verify("good-token"))
+                .thenReturn(Optional.of(new GoogleProfile("sub-1", "Ann.Lee@Gmail.com", "Ann", "Lee")));
+        when(googleTokenVerifier.verify("bad-token")).thenReturn(Optional.empty());
 
-        JsonNode body = googleSignIn("jane-token", 200);
-        assertThat(jwtUtil.extractUsername(body.get("jwt").asText())).isEqualTo("jane");
-        assertThat(repository.count()).isEqualTo(1);
+        mvc.perform(post("/auth/google").contentType(MediaType.APPLICATION_JSON).content("{\"credential\":\"good-token\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.email").value("ann.lee@gmail.com"))
+                .andExpect(jsonPath("$.user.username").value("ann.lee"))
+                .andExpect(jsonPath("$.user.googleAccount").value(true));
+        mvc.perform(post("/auth/google").contentType(MediaType.APPLICATION_JSON).content("{\"credential\":\"good-token\"}"))
+                .andExpect(status().isOk());
+        assertThat(users.count()).isEqualTo(1);
+
+        mvc.perform(post("/auth/google").contentType(MediaType.APPLICATION_JSON).content("{\"credential\":\"bad-token\"}"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    void invalidGoogleTokenIsRejected() throws Exception {
+    void googleSignInIsRefusedWhenNotConfigured() throws Exception {
+        when(googleTokenVerifier.isConfigured()).thenReturn(false);
         when(googleTokenVerifier.verify(anyString())).thenReturn(Optional.empty());
-        JsonNode body = googleSignIn("forged", 401);
-        assertThat(body.get("jwt").isNull()).isTrue();
-        assertThat(repository.count()).isZero();
+        mvc.perform(post("/auth/google").contentType(MediaType.APPLICATION_JSON).content("{\"credential\":\"x\"}"))
+                .andExpect(status().isServiceUnavailable());
     }
 
-    private org.springframework.test.web.servlet.ResultActions signup(String username, String password, String email) throws Exception {
-        String json = String.format("{\"username\":\"%s\",\"password\":\"%s\",\"firstname\":\"Jane\",\"lastname\":\"Doe\",\"email\":\"%s\"}",
-                username, password, email);
-        return mvc.perform(post("/signup").contentType(MediaType.APPLICATION_JSON).content(json)).andExpect(status().isOk());
+    @Test
+    void publicConfigExposesGoogleClientIdOnly() throws Exception {
+        mvc.perform(get("/auth/config"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.googleClientId").value(startsWith("test-client-id")));
     }
 
-    private JsonNode googleSignIn(String credential, int expectedStatus) throws Exception {
-        String body = mvc.perform(post("/signin-using-google-auth").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"credential\":\"" + credential + "\"}"))
-                .andExpect(status().is(expectedStatus))
-                .andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(body);
-    }
-
-    private static String basic(String user, String pass) {
-        return "Basic " + Base64.getEncoder().encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8));
+    @Test
+    void invalidTokenIsRejected() throws Exception {
+        mvc.perform(get("/auth/me").header("Authorization", "Bearer not.a.jwt"))
+                .andExpect(status().isUnauthorized());
     }
 }
