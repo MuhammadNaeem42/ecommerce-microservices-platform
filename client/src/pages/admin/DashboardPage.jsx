@@ -222,7 +222,7 @@ function NeedsAttention() {
           component={RouterLink} to="/admin/products?status=low" />
         <StatTile label="Products for sale" value={inventory?.active} note={inventory ? `${inventory.products - inventory.active} hidden` : undefined}
           component={RouterLink} to="/admin/products?status=active" />
-        <StatTile label="Customer accounts" value={users?.total} note={users ? `${users.newLast30Days} new in the last 30 days` : undefined}
+        <StatTile label="Accounts" value={users?.total} note={users ? `${users.admins} ${users.admins === 1 ? 'admin' : 'admins'}, ${users.newLast30Days} new in the last 30 days` : undefined}
           component={RouterLink} to="/admin/users" />
       </Box>
     </Box>
