@@ -25,7 +25,7 @@ when an order is placed.
 | `authentication-service` | 7000 | MySQL | Sign-up, password sign-in (BCrypt), Google sign-in, JWTs, admin user management |
 | `common-data-service` | 9000 | MySQL, Redis, disk volume | Catalog, filters, home page, banners, image uploads, stock reservations |
 | `payment-service` | 9050 | MySQL | Checkout with Stripe, orders, fulfilment, refunds, cancellations, sales stats |
-| `search-suggestion-service` | 10000 | in memory | Type-ahead suggestions, rebuilt from the catalog every minute |
+| `search-suggestion-service` | 10000 | in memory | Type-ahead suggestions, rebuilt from the catalog every 10 seconds |
 | `seller-account-service` | 7500 | MySQL, MongoDB | Seller accounts, reviews, buyer–seller messages, notifications (API only) |
 
 Only the `web` container is published. The browser talks to one origin, and nginx forwards

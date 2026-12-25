@@ -34,7 +34,8 @@ public class SuggestionIndex {
         this.catalog = builder.baseUrl(catalogUrl.replaceAll("/+$", "")).build();
     }
 
-    @Scheduled(fixedDelayString = "${suggestions.refresh-interval-ms:60000}")
+    // Frequent refreshes keep new products searchable within seconds; the catalog serves this list from its cache.
+    @Scheduled(fixedDelayString = "${suggestions.refresh-interval-ms:10000}")
     public void refresh() {
         try {
             SearchTerms terms = catalog.get().uri("/search-terms").retrieve().body(SearchTerms.class);
@@ -69,10 +70,13 @@ public class SuggestionIndex {
         for (String name : nonNull(terms.productNames())) {
             add(built, seen, name, "product", "q=" + enc(name), 4);
         }
+        int before = entries.get().size();
         entries.set(List.copyOf(built));
         popular = nonNull(terms.categories()).stream().limit(MAX_RESULTS)
                 .map(c -> new Suggestion(c.name(), "category", "category=" + enc(c.slug()))).toList();
-        log.info("Search suggestions refreshed: {} entries", built.size());
+        if (built.size() != before) {
+            log.info("Search suggestions refreshed: {} entries", built.size());
+        }
     }
 
     /** Suggestions whose words start with every word typed, in any order. */

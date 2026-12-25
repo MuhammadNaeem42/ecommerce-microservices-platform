@@ -77,10 +77,12 @@ export default function SearchBox({ onDone }) {
           {...inputParams}
           placeholder="Search products, brands and categories"
           slotProps={{
+            // MUI 9 hands the Autocomplete wiring (value, key handling, refs) over in slotProps;
+            // extend those objects, never replace them.
             ...inputParams.slotProps,
-            htmlInput: { ...inputParams.inputProps, 'aria-label': 'Search the store' },
+            htmlInput: { ...inputParams.slotProps.htmlInput, 'aria-label': 'Search the store' },
             input: {
-              ...inputParams.InputProps,
+              ...inputParams.slotProps.input,
               startAdornment: (
                 <InputAdornment position="start">
                   <SearchIcon fontSize="small" />
