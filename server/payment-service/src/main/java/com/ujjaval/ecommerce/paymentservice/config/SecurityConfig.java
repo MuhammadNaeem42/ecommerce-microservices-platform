@@ -1,5 +1,6 @@
 package com.ujjaval.ecommerce.paymentservice.config;
 
+import com.ujjaval.ecommerce.paymentservice.security.InternalApiKeyFilter;
 import com.ujjaval.ecommerce.paymentservice.security.JwtAuthFilter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -24,7 +25,8 @@ import java.util.List;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthFilter jwtAuthFilter) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, JwtAuthFilter jwtAuthFilter,
+                                                   InternalApiKeyFilter internalApiKeyFilter) throws Exception {
         http.csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -34,12 +36,15 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/payment/config", "/actuator/health", "/recommendations/**").permitAll()
                         // cash on delivery holds stock without payment, so it is tied to an account
                         .requestMatchers(HttpMethod.POST, "/payment/cash-on-delivery").authenticated()
-                        .requestMatchers(HttpMethod.POST, "/payment/intent", "/payment/confirm", "/payment/webhook").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/payment/intent", "/payment/confirm", "/payment/webhook",
+                                "/payment/discounts/check").permitAll()
+                        .requestMatchers("/internal/**").hasRole("INTERNAL")
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers("/orders/**", "/orders").authenticated()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().denyAll())
                 .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                .addFilterBefore(internalApiKeyFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }

@@ -48,11 +48,21 @@ public class JwtService {
                 .subject(user.getUsername())
                 .claim("uid", user.getUserId())
                 .claim("roles", List.of(user.getRole().name()))
+                .claim("name", displayName(user))
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(expiresAt))
                 .signWith(key)
                 .compact();
         return new IssuedToken(token, expiresAt);
+    }
+
+    /** "First L.": what other shoppers see next to a review, so never the username or email. */
+    static String displayName(UserInfo user) {
+        String first = user.getFirstName() == null ? "" : user.getFirstName().strip();
+        String last = user.getLastName() == null ? "" : user.getLastName().strip();
+        String name = (first + (last.isEmpty() ? "" : " " + last.substring(0, last.offsetByCodePoints(0, 1)) + "."))
+                .strip();
+        return name.isEmpty() ? "Customer" : name.length() > 60 ? name.substring(0, 60) : name;
     }
 
     /** Returns the username of a valid, unexpired token. */

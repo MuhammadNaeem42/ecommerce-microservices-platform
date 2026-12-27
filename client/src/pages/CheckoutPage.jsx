@@ -19,7 +19,8 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import {
-  useConfirmPaymentMutation, useCreatePaymentIntentMutation, useGetPaymentConfigQuery, usePlaceCashOrderMutation,
+  useCheckDiscountMutation, useConfirmPaymentMutation, useCreatePaymentIntentMutation, useGetPaymentConfigQuery,
+  usePlaceCashOrderMutation,
 } from '../api/paymentApi';
 import { errorMessage, fieldErrors } from '../api/api';
 import { selectUser } from '../app/authSlice';
@@ -64,6 +65,56 @@ function OptionText({ title, detail }) {
   );
 }
 
+/** Code field for the order summary. The server prices the discount; it is checked again when the order is placed. */
+function DiscountField({ items, email, applied, onApplied }) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState(null);
+  const [check, { isLoading }] = useCheckDiscountMutation();
+
+  const apply = async () => {
+    const value = code.trim();
+    if (!value) {
+      setError('Enter a code.');
+      return;
+    }
+    const result = await check({
+      code: value,
+      items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
+      email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email ?? '') ? email.trim() : null,
+    });
+    if (result.error) {
+      setError(result.error.status === 429 ? 'Too many tries. Wait a minute, then try again.' : errorMessage(result.error));
+      return;
+    }
+    setError(null);
+    setCode('');
+    onApplied(result.data);
+  };
+
+  if (applied) {
+    return (
+      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1.5,
+        border: 1, borderColor: 'divider', borderRadius: 1, px: 1.5, py: 1 }}>
+        <Box sx={{ minWidth: 0 }}>
+          <Typography variant="body2" sx={{ fontWeight: 700 }}>{applied.code}</Typography>
+          <Typography variant="body2" sx={{ color: 'text.secondary' }}>{applied.label}</Typography>
+        </Box>
+        <Button size="small" onClick={() => onApplied(null)} aria-label={`Remove code ${applied.code}`}>Remove</Button>
+      </Box>
+    );
+  }
+  return (
+    <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', mb: 1.5 }}>
+      <TextField size="small" label="Discount code" value={code} fullWidth
+        onChange={(e) => { setCode(e.target.value.toUpperCase()); setError(null); }}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); apply(); } }}
+        error={Boolean(error)} helperText={error}
+        slotProps={{ htmlInput: { maxLength: 32, autoCapitalize: 'characters', spellCheck: false } }} />
+      <Button variant="outlined" onClick={apply} disabled={isLoading} sx={{ flexShrink: 0, height: 40 }}>Apply</Button>
+    </Box>
+  );
+}
+
 function CheckoutForm({ config, items, subtotal, onPlaced }) {
   const stripe = useStripe();
   const elements = useElements();
@@ -82,6 +133,12 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
   const [formError, setFormError] = useState(null);
   const [busy, setBusy] = useState(false);
 
+  // A code is priced for the items it was applied to; if the bag changes (another tab), it has to be applied again.
+  const itemsKey = items.map((i) => `${i.productId}x${i.quantity}`).join(',');
+  const [appliedCode, setAppliedCode] = useState(null);
+  const discount = appliedCode?.itemsKey === itemsKey ? appliedCode : null;
+  const setDiscount = (data) => setAppliedCode(data ? { ...data, itemsKey } : null);
+
   const { control, handleSubmit, setError, formState: { errors } } = useForm({
     defaultValues: {
       firstName: user?.firstName ?? '', lastName: user?.lastName ?? '', email: user?.email ?? '', phoneNumber: '',
@@ -91,12 +148,14 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
     },
   });
   const shippingId = useWatch({ control, name: 'shippingOption' });
+  const email = useWatch({ control, name: 'email' });
   const method = useWatch({ control, name: 'paymentMethod' });
   const shipping = config.shippingOptions.find((o) => o.id === shippingId);
   const codFee = Number(cod?.fee ?? 0);
   const cash = method === 'CASH_ON_DELIVERY';
-  const total = subtotal + Number(shipping?.price ?? 0) + (cash ? codFee : 0);
-  const codTotal = subtotal + Number(shipping?.price ?? 0) + codFee;
+  const off = Number(discount?.discount ?? 0);
+  const total = subtotal - off + Number(shipping?.price ?? 0) + (cash ? codFee : 0);
+  const codTotal = subtotal - off + Number(shipping?.price ?? 0) + codFee;
   const overCodLimit = cod?.maxOrderTotal != null && codTotal > Number(cod.maxOrderTotal) + 0.001;
   const codBlocked = !user ? 'Sign in to pay with cash on delivery.'
     : overCodLimit ? `Available for orders up to ${money(cod.maxOrderTotal, config.currency)}.` : null;
@@ -104,6 +163,13 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
   /** Puts server field errors on the form; returns true when they explain the failure. */
   const showErrors = (error, address) => {
     let mapped = false;
+    const codeProblem = fieldErrors(error).discountCode;
+    if (codeProblem) {
+      // the code expired or ran out after it was applied: the customer has to see the new total first
+      setDiscount(null);
+      setFormError(`${codeProblem} It has been removed from your order; check the new total, then try again.`);
+      return;
+    }
     Object.entries(fieldErrors(error)).forEach(([field, message]) => {
       const name = field.replace(/^shippingAddress\./, '');
       if (name in address || name === 'shippingOption') {
@@ -134,6 +200,7 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
         items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
         shippingOption,
         shippingAddress: { ...address, addressLine2: address.addressLine2 || null },
+        discountCode: discount?.code ?? null,
       };
       if (paymentMethod === 'CASH_ON_DELIVERY') {
         await placeCash(request, address);
@@ -288,7 +355,13 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
           ))}
         </Box>
         <Box sx={{ borderTop: 1, borderColor: 'divider', pt: 2 }}>
+          <DiscountField items={items} email={email} applied={discount} onApplied={setDiscount} />
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}><span>Subtotal</span><span>{money(subtotal, config.currency)}</span></Box>
+          {off > 0 && (
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
+              <span>Discount ({discount.code})</span><span>−{money(off, config.currency)}</span>
+            </Box>
+          )}
           <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
             <span>Delivery</span><span>{Number(shipping?.price ?? 0) === 0 ? 'Free' : money(shipping.price, config.currency)}</span>
           </Box>

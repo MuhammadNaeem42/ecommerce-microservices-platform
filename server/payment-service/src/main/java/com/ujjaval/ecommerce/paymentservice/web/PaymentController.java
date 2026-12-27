@@ -46,6 +46,13 @@ public class PaymentController {
         return orders.placeCashOrder(request, username(authentication));
     }
 
+    /** What a discount code takes off the bag. Rate limited per client by the gateway (codes can be guessed). */
+    @PostMapping("/payment/discounts/check")
+    public DiscountCheckResponse checkDiscount(@Valid @RequestBody DiscountCheckRequest request,
+                                               Authentication authentication) {
+        return orders.checkDiscount(request, username(authentication));
+    }
+
     /** Step 2 of checkout: after Stripe.js confirmed the card, verify with Stripe and finalise the order. */
     @PostMapping("/payment/confirm")
     public OrderView confirm(@Valid @RequestBody ConfirmPaymentRequest request) {

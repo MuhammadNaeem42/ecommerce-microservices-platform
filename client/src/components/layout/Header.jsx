@@ -18,6 +18,7 @@ import MenuItem from '@mui/material/MenuItem';
 import Popover from '@mui/material/Popover';
 import Toolbar from '@mui/material/Toolbar';
 import Typography from '@mui/material/Typography';
+import FavoriteBorder from '@mui/icons-material/FavoriteBorder';
 import MenuIcon from '@mui/icons-material/Menu';
 import PersonOutlined from '@mui/icons-material/PersonOutlined';
 import ShoppingBagOutlined from '@mui/icons-material/ShoppingBagOutlined';
@@ -133,6 +134,7 @@ function AccountMenu() {
       </Button>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
         <MenuItem component={RouterLink} to="/orders" onClick={() => setAnchor(null)}>My orders</MenuItem>
+        <MenuItem component={RouterLink} to="/saved" onClick={() => setAnchor(null)}>Saved items</MenuItem>
         {isAdmin && <MenuItem component={RouterLink} to="/admin" onClick={() => setAnchor(null)}>Admin panel</MenuItem>}
         <Divider />
         <MenuItem onClick={signOut}>Sign out</MenuItem>
@@ -184,6 +186,9 @@ export default function Header() {
           </Box>
           <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <AccountMenu />
+            <IconButton component={NavLink} to="/saved" aria-label="Saved items" color="inherit">
+              <FavoriteBorder />
+            </IconButton>
             <IconButton component={NavLink} to="/bag" aria-label={`Shopping bag, ${count} items`} color="inherit">
               <Badge badgeContent={count} color="secondary" max={99}>
                 <ShoppingBagOutlined />

@@ -28,7 +28,7 @@ final class OrderViews {
                 new ShippingAddress(o.getFirstName(), o.getLastName(), o.getCustomerEmail(), o.getAddressLine1(),
                         o.getAddressLine2(), o.getCity(), o.getStateCode(), o.getZipCode(), o.getPhoneNumber()),
                 o.getShippingOption(), o.getDeliveryType(), items, fromCents(o.getSubtotalCents()),
-                fromCents(o.getDeliveryChargeCents()), fromCents(o.getPaymentFeeCents()), fromCents(o.getTotalCents()),
+                o.getDiscountCode(), fromCents(o.getDiscountCents()), fromCents(o.getDeliveryChargeCents()), fromCents(o.getPaymentFeeCents()), fromCents(o.getTotalCents()),
                 fromCents(o.getRefundedCents()),
                 o.getCurrency(), o.getReceiptUrl(), card, o.getCarrier(), o.getTrackingNumber(), o.getCancelReason(),
                 refunds.stream().map(r -> new RefundView(r.getId(), fromCents(r.getAmountCents()), r.getReason(),

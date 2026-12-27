@@ -52,6 +52,9 @@ export default function OrderSummary({ order }) {
 
       <Box sx={{ mt: 2, maxWidth: 360, ml: 'auto' }}>
         <Row label="Subtotal" value={money(order.subtotal, order.currency)} />
+        {Number(order.discount) > 0 && (
+          <Row label={order.discountCode ? `Discount (${order.discountCode})` : 'Discount'} value={`−${money(order.discount, order.currency)}`} />
+        )}
         <Row label="Delivery" value={Number(order.deliveryCharge) === 0 ? 'Free' : money(order.deliveryCharge, order.currency)} />
         {Number(order.paymentFee) > 0 && <Row label="Cash on delivery fee" value={money(order.paymentFee, order.currency)} />}
         <Row label="Total" value={money(order.total, order.currency)} strong />

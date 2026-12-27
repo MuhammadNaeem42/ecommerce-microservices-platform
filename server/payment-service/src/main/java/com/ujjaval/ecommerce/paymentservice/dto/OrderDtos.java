@@ -1,5 +1,6 @@
 package com.ujjaval.ecommerce.paymentservice.dto;
 
+import com.ujjaval.ecommerce.paymentservice.entity.DiscountType;
 import com.ujjaval.ecommerce.paymentservice.entity.FulfillmentStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -36,16 +37,32 @@ public final class OrderDtos {
                     message = "Enter a 10-digit phone number") String phoneNumber) {
     }
 
-    /** expectedTotal (optional): the total the customer saw; the order is refused if the real total differs. */
+    /**
+     * expectedTotal (optional): the total the customer saw; the order is refused if the real total differs.
+     * discountCode (optional): checked again here, so a code that expired or ran out meanwhile is refused.
+     */
     public record CreatePaymentIntentRequest(
             @NotEmpty(message = "Your bag is empty") @Size(max = 50) List<@Valid @NotNull CartItem> items,
             @NotBlank(message = "Choose a delivery option") String shippingOption,
             @NotNull(message = "Shipping address is required") @Valid ShippingAddress shippingAddress,
-            @Digits(integer = 9, fraction = 2) BigDecimal expectedTotal) {
+            @Digits(integer = 9, fraction = 2) BigDecimal expectedTotal,
+            @Size(max = 32) String discountCode) {
     }
 
     public record CreatePaymentIntentResponse(Long orderId, String paymentIntentId, String clientSecret, String currency,
-                                              BigDecimal subtotal, BigDecimal deliveryCharge, BigDecimal total) {
+                                              BigDecimal subtotal, BigDecimal discount, BigDecimal deliveryCharge,
+                                              BigDecimal total) {
+    }
+
+    /** email (optional): lets a once-per-customer code be refused before the customer fills in the form. */
+    public record DiscountCheckRequest(
+            @NotBlank(message = "Enter a code") @Size(max = 32, message = "Codes are at most 32 characters") String code,
+            @NotEmpty(message = "Your bag is empty") @Size(max = 50) List<@Valid @NotNull CartItem> items,
+            @Email @Size(max = 254) String email) {
+    }
+
+    /** label: what the code does, e.g. "15% off" or "10.00 USD off orders of 50.00 USD or more". */
+    public record DiscountCheckResponse(String code, String label, BigDecimal subtotal, BigDecimal discount) {
     }
 
     public record ConfirmPaymentRequest(@NotNull Long orderId, @NotBlank String paymentIntentId) {
@@ -80,7 +97,8 @@ public final class OrderDtos {
     public record OrderView(Long orderId, String paymentStatus, String paymentMethod, String fulfillmentStatus,
                             String stockStatus, boolean paymentFailed, String failureReason, String username,
                             String email, ShippingAddress shippingAddress, String shippingOption, String deliveryType,
-                            List<ItemView> items, BigDecimal subtotal, BigDecimal deliveryCharge,
+                            List<ItemView> items, BigDecimal subtotal, String discountCode, BigDecimal discount,
+                            BigDecimal deliveryCharge,
                             BigDecimal paymentFee, BigDecimal total,
                             BigDecimal refunded, String currency, String receiptUrl, CardView card,
                             String carrier, String trackingNumber, String cancelReason, List<RefundView> refunds,
@@ -110,6 +128,30 @@ public final class OrderDtos {
     }
 
     public record CancelRequest(@Size(max = 500) String reason) {
+    }
+
+    /**
+     * amount: a percentage (1 to 100) for PERCENT, money for FIXED. Optional values may be left out:
+     * oncePerCustomer defaults to false and active to true.
+     */
+    public record DiscountRequest(
+            @NotBlank(message = "Enter a code")
+            @Pattern(regexp = "^[A-Za-z0-9_-]{3,32}$", message = "Use 3 to 32 letters, digits, - or _") String code,
+            @Size(max = 200) String description,
+            @NotNull(message = "Choose a type") DiscountType type,
+            @NotNull(message = "Enter an amount") @DecimalMin(value = "0.01", message = "Enter an amount above 0")
+            @Digits(integer = 7, fraction = 2) BigDecimal amount,
+            @DecimalMin(value = "0", message = "Cannot be negative") @Digits(integer = 7, fraction = 2) BigDecimal minSubtotal,
+            Instant expiresAt,
+            @Min(value = 1, message = "At least 1") @Max(1_000_000) Integer usageLimit,
+            Boolean oncePerCustomer,
+            Boolean active) {
+    }
+
+    /** uses: placed, non-cancelled orders with the code (plus card checkouts being paid right now). */
+    public record DiscountView(Long id, String code, String description, String type, BigDecimal amount, String label,
+                               BigDecimal minSubtotal, Instant expiresAt, Integer usageLimit, long uses,
+                               boolean oncePerCustomer, boolean active, boolean expired, Instant createdAt) {
     }
 
     public record DailySales(LocalDate date, long orders, BigDecimal revenue) {

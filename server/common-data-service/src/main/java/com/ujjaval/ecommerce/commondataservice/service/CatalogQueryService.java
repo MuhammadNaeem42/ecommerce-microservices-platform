@@ -95,7 +95,7 @@ public class CatalogQueryService {
         List<ProductCard> related = recommendations.similarTo(List.of(p.getId()), List.of(), 4);
         return new ProductDetail(p.getId(), p.getName(), p.getDescription(), p.getPrice(), List.copyOf(p.getImages()),
                 ref(p.getBrand()), ref(p.getDepartment()), ref(p.getCategory()), p.getStock(), p.getStock() > 0,
-                p.isActive(), related);
+                p.isActive(), related, p.getRatingAverage(), p.getRatingCount());
     }
 
     /** Products by id, including inactive ones (flagged), so the bag and checkout can explain what changed. */
@@ -177,7 +177,7 @@ public class CatalogQueryService {
 
     static ProductCard card(Product p) {
         return new ProductCard(p.getId(), p.getName(), p.getPrice(), p.primaryImage(), p.getBrand().getName(),
-                p.getStock(), p.getStock() > 0);
+                p.getStock(), p.getStock() > 0, p.getRatingAverage(), p.getRatingCount());
     }
 
     static Tile tile(Taxonomy t) {

@@ -52,6 +52,13 @@ public class Product {
     @Column(nullable = false)
     private boolean active = true;
 
+    /** Average of the visible reviews, null until the first one; kept up to date by ReviewService. */
+    @Column(precision = 3, scale = 2)
+    private BigDecimal ratingAverage;
+
+    /** Number of visible reviews (null on rows created before reviews existed). */
+    private Integer ratingCount;
+
     @ElementCollection(fetch = FetchType.LAZY)
     @CollectionTable(name = "catalog_product_image", joinColumns = @JoinColumn(name = "product_id"))
     @OrderColumn(name = "position")
@@ -96,6 +103,9 @@ public class Product {
     public int getSoldCount() { return soldCount; }
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
+    public BigDecimal getRatingAverage() { return ratingAverage; }
+    public int getRatingCount() { return ratingCount == null ? 0 : ratingCount; }
+    public void setRating(BigDecimal average, int count) { this.ratingAverage = average; this.ratingCount = count; }
     public List<String> getImages() { return images; }
     public void setImages(List<String> images) { this.images.clear(); this.images.addAll(images); }
     public Instant getCreatedAt() { return createdAt; }

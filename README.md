@@ -3,10 +3,11 @@
 An online clothing store built as Spring Boot microservices with a React front end and a full admin panel.
 The store starts empty: admins create departments, categories, brands and products (with uploaded photos),
 set prices and stock, and arrange the home page. Customers browse, filter and search the catalog, keep a
-bag, sign in with a password or with Google, and pay by card through Stripe or in cash on delivery. They get
-recommendations from real orders and from what they viewed, and can cancel an order until it is being
-prepared. Admins ship, refund and cancel orders, record cash payments, manage user accounts and follow sales
-on a dashboard.
+bag, save products for later, sign in with a password or with Google, and pay by card through Stripe or in
+cash on delivery, with discount codes. They get recommendations from real orders and from what they viewed,
+can cancel an order until it is being prepared, and can rate and review what was delivered to them. Admins
+ship, refund and cancel orders, record cash payments, create discount codes, moderate reviews, manage user
+accounts and follow sales on a dashboard.
 
 Nothing is faked: there is no sample catalog, and every price is read from the catalog on the server
 when an order is placed.
@@ -73,6 +74,22 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   the shopper viewed, ordered or has in the bag. The most recently viewed product counts most. Out-of-stock
   and hidden products are never suggested.
 - **Recently viewed**: kept in the browser only (last 20 products), with a button to clear it.
+
+### Saved items, reviews and discount codes
+
+- **Saved items**: signed-in customers tap the heart on a product to keep it on their Saved page (up to 200).
+  The list shows live prices and stock; hidden products drop off until they are shown again, and deleted
+  products are removed.
+- **Reviews**: a customer can rate (1 to 5 stars) and review a product once an order containing it has been
+  delivered and not fully refunded; the catalog asks the payment service before accepting a review. One
+  review per customer and product, which they can edit or delete. Reviews show the reviewer's first name and
+  last initial, never the username. Admins can hide a review (it stops counting in the rating) or delete it.
+  Products can be sorted by **Top rated**.
+- **Discount codes**: admins create percentage or fixed-amount codes with an optional minimum spend, last
+  day, total number of uses and a once-per-customer rule (by email and account). A code only reduces the
+  items subtotal, never delivery or the cash on delivery fee, and is checked again on the server when the
+  order is placed. Uses are counted from the orders themselves: cancelled orders give their use back, and a
+  card checkout being paid holds a use for 30 minutes. Checking a code is rate limited per address by nginx.
 
 ## Running it
 
@@ -149,7 +166,8 @@ cd client && npm test && npm run lint
 They cover, among other things: server-side pricing, declined cards followed by a retry, automatic refunds
 when stock runs out after payment, partial and full refunds, idempotent stock reservation and release, admin
 access rules, image upload validation, BCrypt with the upgrade of legacy MD5 hashes, Google sign-in, the
-bag's stock and price syncing, and safe redirects after sign-in.
+bag's stock and price syncing, safe redirects after sign-in, verified-buyer reviews and moderation, saved
+items, and discount code limits.
 
 ## API overview
 
@@ -159,16 +177,19 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `POST /api/auth/auth/google`, `GET /api/auth/auth/me`; admin: `GET /api/auth/admin/users`,
   `GET /api/auth/admin/users/stats`, `PATCH /api/auth/admin/users/{id}`
 - **Catalog** `GET /api/catalog/home`, `/navigation`, `/products`, `/products/{id}`, `/products/lookup?ids=`,
-  `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`; admin: CRUD on `/admin/departments|categories|brands|products|banners`,
-  `GET /admin/inventory`, `POST /admin/uploads`
+  `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`, `GET /products/{id}/reviews`;
+  signed in: `GET|PUT|DELETE /products/{id}/reviews/mine`, `GET /wishlist`, `PUT|DELETE /wishlist/{productId}`;
+  admin: CRUD on `/admin/departments|categories|brands|products|banners`, `GET /admin/inventory`,
+  `POST /admin/uploads`, `GET /admin/reviews`, `PATCH|DELETE /admin/reviews/{id}`
 - **Search** `GET /api/search/suggestions?q=`
 - **Payment** `GET /api/payment/payment/config`, `POST /api/payment/payment/intent`,
   `POST /api/payment/payment/confirm`, `POST /api/payment/payment/cash-on-delivery`,
   `POST /api/payment/payment/webhook`, `GET /api/payment/orders`, `GET /api/payment/orders/{id}`,
-  `POST /api/payment/orders/{id}/cancel`, `GET /api/payment/recommendations/bought-together?productIds=`;
+  `POST /api/payment/orders/{id}/cancel`, `GET /api/payment/recommendations/bought-together?productIds=`,
+  `POST /api/payment/payment/discounts/check`;
   admin: `GET /api/payment/admin/orders`, `GET /admin/orders/{id}`, `PATCH /admin/orders/{id}/fulfillment`,
   `POST /admin/orders/{id}/refunds`, `POST /admin/orders/{id}/cancel`, `POST /admin/orders/{id}/cash-received`,
-  `GET /admin/stats`
+  `GET /admin/stats`, `GET|POST /admin/discounts`, `PUT|DELETE /admin/discounts/{id}`
 - **Seller** `POST /api/seller/sellers`, `GET /sellers/me`, `GET|PUT /sellers/{id}`, `GET|POST /sellers/{id}/reviews`,
   `GET|POST /sellers/{id}/messages`, `GET /sellers/{id}/notifications`, `POST /sellers/{id}/notifications`
   (internal key)

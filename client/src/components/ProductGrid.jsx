@@ -1,6 +1,7 @@
 import Box from '@mui/material/Box';
 import Skeleton from '@mui/material/Skeleton';
 import ProductCard from './ProductCard';
+import WishlistButton from './WishlistButton';
 
 export default function ProductGrid({ products, loading, placeholders = 8, columns = { xs: 2, sm: 3, lg: 4 } }) {
   const template = Object.fromEntries(Object.entries(columns).map(([bp, n]) => [bp, `repeat(${n}, minmax(0, 1fr))`]));
@@ -14,7 +15,7 @@ export default function ProductGrid({ products, loading, placeholders = 8, colum
               <Skeleton width="80%" />
             </Box>
           ))
-        : products.map((p) => <ProductCard key={p.id} product={p} />)}
+        : products.map((p) => <ProductCard key={p.id} product={p} action={<WishlistButton product={p} />} />)}
     </Box>
   );
 }

@@ -50,8 +50,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                         .parseSignedClaims(header.substring(7).trim()).getPayload();
                 List<GrantedAuthority> authorities = roles(claims).stream()
                         .map(r -> (GrantedAuthority) new SimpleGrantedAuthority("ROLE_" + r)).toList();
-                SecurityContextHolder.getContext().setAuthentication(
-                        new UsernamePasswordAuthenticationToken(claims.getSubject(), null, authorities));
+                UsernamePasswordAuthenticationToken auth =
+                        new UsernamePasswordAuthenticationToken(claims.getSubject(), null, authorities);
+                // public display name ("First L."), shown on reviews; absent from tokens issued before it existed
+                Object name = claims.get("name");
+                auth.setDetails(name instanceof String s && !s.isBlank() ? s.strip() : null);
+                SecurityContextHolder.getContext().setAuthentication(auth);
             } catch (JwtException | IllegalArgumentException e) {
                 log.debug("Ignoring invalid JWT: {}", e.getMessage());
             }

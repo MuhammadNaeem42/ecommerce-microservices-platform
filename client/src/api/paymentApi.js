@@ -43,6 +43,18 @@ export const paymentApi = api.injectEndpoints({
       invalidatesTags: ['AdminOrders', 'Orders'],
     }),
     getSalesStats: build.query({ query: (params) => `payment/admin/stats${toQuery(params)}`, providesTags: ['AdminOrders'] }),
+
+    // ---- discount codes ----
+    checkDiscount: build.mutation({ query: (body) => ({ url: 'payment/payment/discounts/check', method: 'POST', body }) }),
+    getDiscounts: build.query({ query: () => 'payment/admin/discounts', providesTags: ['Discounts'] }),
+    saveDiscount: build.mutation({
+      query: ({ id, body }) => ({ url: id ? `payment/admin/discounts/${id}` : 'payment/admin/discounts', method: id ? 'PUT' : 'POST', body }),
+      invalidatesTags: ['Discounts'],
+    }),
+    deleteDiscount: build.mutation({
+      query: (id) => ({ url: `payment/admin/discounts/${id}`, method: 'DELETE' }),
+      invalidatesTags: ['Discounts'],
+    }),
   }),
 });
 
@@ -51,4 +63,5 @@ export const {
   useGetMyOrdersQuery, useGetMyOrderQuery, useCancelMyOrderMutation, useGetBoughtTogetherQuery,
   useGetAdminOrdersQuery, useGetAdminOrderQuery, useUpdateFulfillmentMutation, useRefundOrderMutation,
   useCancelOrderMutation, useRecordCashReceivedMutation, useGetSalesStatsQuery,
+  useCheckDiscountMutation, useGetDiscountsQuery, useSaveDiscountMutation, useDeleteDiscountMutation,
 } = paymentApi;
