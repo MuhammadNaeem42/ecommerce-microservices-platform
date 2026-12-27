@@ -18,12 +18,6 @@ export const paymentApi = api.injectEndpoints({
       query: (id) => ({ url: `payment/orders/${id}/cancel`, method: 'POST' }),
       invalidatesTags: ['Orders', 'AdminOrders', 'Catalog'],
     }),
-    getBoughtTogether: build.query({
-      query: ({ productIds, limit }) =>
-        `payment/recommendations/bought-together${toQuery({ productIds: productIds.join(','), limit })}`,
-      providesTags: ['Orders'],
-    }),
-
     getAdminOrders: build.query({ query: (params) => `payment/admin/orders${toQuery(params)}`, providesTags: ['AdminOrders'] }),
     getAdminOrder: build.query({ query: (id) => `payment/admin/orders/${id}`, providesTags: ['AdminOrders'] }),
     updateFulfillment: build.mutation({
@@ -44,24 +38,12 @@ export const paymentApi = api.injectEndpoints({
     }),
     getSalesStats: build.query({ query: (params) => `payment/admin/stats${toQuery(params)}`, providesTags: ['AdminOrders'] }),
 
-    // ---- discount codes ----
-    checkDiscount: build.mutation({ query: (body) => ({ url: 'payment/payment/discounts/check', method: 'POST', body }) }),
-    getDiscounts: build.query({ query: () => 'payment/admin/discounts', providesTags: ['Discounts'] }),
-    saveDiscount: build.mutation({
-      query: ({ id, body }) => ({ url: id ? `payment/admin/discounts/${id}` : 'payment/admin/discounts', method: id ? 'PUT' : 'POST', body }),
-      invalidatesTags: ['Discounts'],
-    }),
-    deleteDiscount: build.mutation({
-      query: (id) => ({ url: `payment/admin/discounts/${id}`, method: 'DELETE' }),
-      invalidatesTags: ['Discounts'],
-    }),
   }),
 });
 
 export const {
   useGetPaymentConfigQuery, useCreatePaymentIntentMutation, usePlaceCashOrderMutation, useConfirmPaymentMutation,
-  useGetMyOrdersQuery, useGetMyOrderQuery, useCancelMyOrderMutation, useGetBoughtTogetherQuery,
+  useGetMyOrdersQuery, useGetMyOrderQuery, useCancelMyOrderMutation,
   useGetAdminOrdersQuery, useGetAdminOrderQuery, useUpdateFulfillmentMutation, useRefundOrderMutation,
   useCancelOrderMutation, useRecordCashReceivedMutation, useGetSalesStatsQuery,
-  useCheckDiscountMutation, useGetDiscountsQuery, useSaveDiscountMutation, useDeleteDiscountMutation,
 } = paymentApi;

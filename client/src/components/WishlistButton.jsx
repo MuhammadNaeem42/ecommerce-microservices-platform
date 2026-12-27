@@ -8,7 +8,7 @@ import Favorite from '@mui/icons-material/Favorite';
 import FavoriteBorder from '@mui/icons-material/FavoriteBorder';
 import { selectUser } from '../app/authSlice';
 import { errorMessage } from '../api/api';
-import { useAddToWishlistMutation, useRemoveFromWishlistMutation } from '../api/catalogApi';
+import { useAddToWishlistMutation, useRemoveFromWishlistMutation } from '../api/wishlistApi';
 import { useSavedIds } from '../hooks/useSavedIds';
 import { palette } from '../theme';
 

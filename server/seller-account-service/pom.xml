@@ -8,7 +8,7 @@
 		<version>4.2.1</version>
 		<relativePath/>
 	</parent>
-	<groupId>com.ujjaval.ecommerce</groupId>
+	<groupId>com.dosh.ecommerce</groupId>
 	<artifactId>seller-account-service</artifactId>
 	<version>1.0.0</version>
 	<name>seller-account-service</name>

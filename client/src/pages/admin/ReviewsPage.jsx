@@ -18,7 +18,7 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import SearchIcon from '@mui/icons-material/Search';
-import { useDeleteReviewMutation, useGetAdminReviewsQuery, useSetReviewHiddenMutation } from '../../api/catalogApi';
+import { useDeleteReviewMutation, useGetAdminReviewsQuery, useSetReviewHiddenMutation } from '../../api/reviewsApi';
 import { errorMessage } from '../../api/api';
 import { shortDate } from '../../utils/format';
 import { ConfirmDialog, PageHeader } from './common';

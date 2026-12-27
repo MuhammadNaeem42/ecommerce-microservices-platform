@@ -4,7 +4,7 @@ import Button from '@mui/material/Button';
 import Container from '@mui/material/Container';
 import Typography from '@mui/material/Typography';
 import FavoriteBorder from '@mui/icons-material/FavoriteBorder';
-import { useGetWishlistQuery } from '../api/catalogApi';
+import { useGetWishlistQuery } from '../api/wishlistApi';
 import { errorMessage } from '../api/api';
 import EmptyState from '../components/EmptyState';
 import ProductGrid from '../components/ProductGrid';

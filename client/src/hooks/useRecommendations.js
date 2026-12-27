@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useSelector } from 'react-redux';
 import { useGetProductCardsQuery, useGetRecommendationsQuery } from '../api/catalogApi';
-import { useGetBoughtTogetherQuery } from '../api/paymentApi';
+import { useGetBoughtTogetherQuery } from '../api/recommendationsApi';
 import { selectRecentlyViewed } from '../app/recentlyViewedSlice';
 
 const NONE = [];

@@ -21,6 +21,10 @@ jobs:
           - payment-service
           - search-suggestion-service
           - seller-account-service
+          - wishlist-service
+          - review-service
+          - discount-service
+          - recommendation-service
     defaults:
       run:
         working-directory: server/${{ matrix.service }}

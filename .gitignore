@@ -41,3 +41,6 @@ server/seller-account-service/.idea/
 # build output of every service
 **/target/
 client/yarn-error.log
+
+# local database backups (contain customer data): never commit
+backups/

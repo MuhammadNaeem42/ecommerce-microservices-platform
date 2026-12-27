@@ -20,6 +20,10 @@ export default defineConfig(({ mode }) => {
         '/api/catalog': service(env.COMMON_DATA_SERVICE_PORT || 9000),
         '/api/payment': service(env.PAYMENT_SERVICE_PORT || 9050),
         '/api/search': service(env.SEARCH_SUGGESTION_SERVICE_PORT || 10000),
+        '/api/wishlist': service(env.WISHLIST_SERVICE_PORT || 9110),
+        '/api/reviews': service(env.REVIEW_SERVICE_PORT || 9120),
+        '/api/discounts': service(env.DISCOUNT_SERVICE_PORT || 9130),
+        '/api/recommendations': service(env.RECOMMENDATION_SERVICE_PORT || 9140),
       },
     },
     build: {

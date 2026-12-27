@@ -19,9 +19,9 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import {
-  useCheckDiscountMutation, useConfirmPaymentMutation, useCreatePaymentIntentMutation, useGetPaymentConfigQuery,
-  usePlaceCashOrderMutation,
+  useConfirmPaymentMutation, useCreatePaymentIntentMutation, useGetPaymentConfigQuery, usePlaceCashOrderMutation,
 } from '../api/paymentApi';
+import { useCheckDiscountMutation } from '../api/discountsApi';
 import { errorMessage, fieldErrors } from '../api/api';
 import { selectUser } from '../app/authSlice';
 import { clearBag, selectBagItems, selectBagSubtotal } from '../app/bagSlice';
