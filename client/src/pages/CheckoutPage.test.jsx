@@ -29,7 +29,7 @@ function openCheckout({ signedIn }) {
   vi.stubGlobal('fetch', vi.fn(async (request) => {
     const url = new URL(request.url);
     if (url.pathname === '/api/payment/payment/config') return json(CONFIG);
-    if (url.pathname === '/api/payment/payment/discounts/check') {
+    if (url.pathname === '/api/discounts/check') {
       const body = await request.clone().json();
       requests.push({ check: body });
       return body.code === 'SAVE5'

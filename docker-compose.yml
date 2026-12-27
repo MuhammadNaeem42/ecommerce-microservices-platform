@@ -3,6 +3,9 @@
 #
 # Only the web gateway is published. It serves the React app and forwards /api/<service>/ to the
 # services below, so databases and services are reachable from the compose network only.
+#
+# Each service owns its data: its own MySQL database and user (created by db-init), reachable by no other
+# service. Services share information only through their APIs.
 # (Older .env files are still read: REACT_APP_STRIPE_PUBLISH_KEY, REACT_APP_PORT, REACT_CLIENT_URL.)
 
 name: ecommerce-microservices-platform
@@ -11,12 +14,17 @@ x-java-service: &java-service
   restart: unless-stopped
   mem_limit: 768m
 
-x-database-env: &database-env
+x-small-java-service: &small-java-service
+  restart: unless-stopped
+  mem_limit: 512m
+
+x-mysql: &mysql
   DB_HOST: mysql-db
   DB_PORT: 3306
-  DB_SCHEMA: ${MYSQL_DATABASE:-ecommerce_app_database}
-  DB_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
-  DB_PASS: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+
+x-after-db-init: &after-db-init
+  db-init:
+    condition: service_completed_successfully
 
 services:
   mysql-db:
@@ -24,9 +32,6 @@ services:
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-ecommerce_app_database}
-      MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
@@ -34,6 +39,30 @@ services:
       interval: 5s
       timeout: 5s
       retries: 30
+
+  # One database and one user per service; also moves tables out of the old shared database. Runs to the
+  # end on every start (it is safe to repeat), then the services start.
+  db-init:
+    image: mysql:8.4
+    restart: "no"
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+    entrypoint: ["sh", "/init/init-databases.sh"]
+    volumes:
+      - ./server/db/init-databases.sh:/init/init-databases.sh:ro
+    environment:
+      DB_HOST: mysql-db
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      LEGACY_DATABASE: ${MYSQL_DATABASE:-ecommerce_app_database}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD}
+      ORDER_DB_PASSWORD: ${ORDER_DB_PASSWORD}
+      SELLER_DB_PASSWORD: ${SELLER_DB_PASSWORD}
+      REVIEW_DB_PASSWORD: ${REVIEW_DB_PASSWORD}
+      WISHLIST_DB_PASSWORD: ${WISHLIST_DB_PASSWORD}
+      DISCOUNT_DB_PASSWORD: ${DISCOUNT_DB_PASSWORD}
+      RECOMMENDATION_DB_PASSWORD: ${RECOMMENDATION_DB_PASSWORD}
 
   redis-cache:
     image: redis:8-alpine
@@ -63,10 +92,12 @@ services:
     <<: *java-service
     build: ./server/authentication-service
     depends_on:
-      mysql-db:
-        condition: service_healthy
+      <<: *after-db-init
     environment:
-      <<: *database-env
+      <<: *mysql
+      DB_SCHEMA: auth_db
+      DB_USER: auth_svc
+      DB_PASS: ${AUTH_DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (at least 32 characters, e.g. openssl rand -base64 48)}
       JWT_EXPIRATION_HOURS: ${JWT_EXPIRATION_HOURS:-24}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
@@ -77,19 +108,22 @@ services:
     <<: *java-service
     build: ./server/common-data-service
     depends_on:
-      mysql-db:
-        condition: service_healthy
+      <<: *after-db-init
       redis-cache:
         condition: service_healthy
     environment:
-      <<: *database-env
+      <<: *mysql
+      DB_SCHEMA: catalog_db
+      DB_USER: catalog_svc
+      DB_PASS: ${CATALOG_DB_PASSWORD}
       REDIS_HOST: redis-cache
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env (e.g. openssl rand -hex 24)}
-      # asked before a review is accepted (did this customer receive the product?)
-      PAYMENT_SERVICE_URL: http://payment-service:9050
+      # told when a product is deleted, so they drop its reviews and saved entries
+      REVIEW_SERVICE_URL: http://review-service:9120
+      WISHLIST_SERVICE_URL: http://wishlist-service:9110
       UPLOADS_DIR: /data/uploads
       ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
     volumes:
@@ -99,15 +133,19 @@ services:
     <<: *java-service
     build: ./server/payment-service
     depends_on:
-      mysql-db:
-        condition: service_healthy
+      <<: *after-db-init
       common-data-service:
         condition: service_healthy
     environment:
-      <<: *database-env
+      <<: *mysql
+      DB_SCHEMA: order_db
+      DB_USER: order_svc
+      DB_PASS: ${ORDER_DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       COMMON_DATA_SERVICE_URL: http://common-data-service:9000
+      DISCOUNT_SERVICE_URL: http://discount-service:9130
+      RECOMMENDATION_SERVICE_URL: http://recommendation-service:9140
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-${REACT_APP_STRIPE_PUBLISH_KEY:-}}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
@@ -132,15 +170,81 @@ services:
     <<: *java-service
     build: ./server/seller-account-service
     depends_on:
-      mysql-db:
-        condition: service_healthy
+      <<: *after-db-init
       mongo-db:
         condition: service_healthy
     environment:
-      <<: *database-env
+      <<: *mysql
+      DB_SCHEMA: seller_db
+      DB_USER: seller_svc
+      DB_PASS: ${SELLER_DB_PASSWORD}
       MONGODB_URI: mongodb://mongo-db:27017/ecommerce_data
       JWT_SECRET: ${JWT_SECRET}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+
+  # Saved items ("wishlist") of signed-in customers.
+  wishlist-service:
+    <<: *small-java-service
+    build: ./server/wishlist-service
+    depends_on:
+      <<: *after-db-init
+    environment:
+      <<: *mysql
+      DB_SCHEMA: wishlist_db
+      DB_USER: wishlist_svc
+      DB_PASS: ${WISHLIST_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      COMMON_DATA_SERVICE_URL: http://common-data-service:9000
+      ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
+
+  # Ratings and reviews by customers who received the product; sends each product's rating to the catalog.
+  review-service:
+    <<: *small-java-service
+    build: ./server/review-service
+    depends_on:
+      <<: *after-db-init
+    environment:
+      <<: *mysql
+      DB_SCHEMA: review_db
+      DB_USER: review_svc
+      DB_PASS: ${REVIEW_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      COMMON_DATA_SERVICE_URL: http://common-data-service:9000
+      PAYMENT_SERVICE_URL: http://payment-service:9050
+      ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
+
+  # Discount codes and their uses.
+  discount-service:
+    <<: *small-java-service
+    build: ./server/discount-service
+    depends_on:
+      <<: *after-db-init
+    environment:
+      <<: *mysql
+      DB_SCHEMA: discount_db
+      DB_USER: discount_svc
+      DB_PASS: ${DISCOUNT_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      COMMON_DATA_SERVICE_URL: http://common-data-service:9000
+      ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
+
+  # "Customers also bought", learned from placed orders that payment-service sends it.
+  recommendation-service:
+    <<: *small-java-service
+    build: ./server/recommendation-service
+    depends_on:
+      <<: *after-db-init
+    environment:
+      <<: *mysql
+      DB_SCHEMA: recommendation_db
+      DB_USER: recommendation_svc
+      DB_PASS: ${RECOMMENDATION_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
 
   web:
     build:
@@ -154,6 +258,10 @@ services:
       - payment-service
       - search-suggestion-service
       - seller-account-service
+      - wishlist-service
+      - review-service
+      - discount-service
+      - recommendation-service
     ports:
       - "${WEB_PORT:-${REACT_APP_PORT:-3000}}:80"
 

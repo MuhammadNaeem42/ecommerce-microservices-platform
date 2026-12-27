@@ -15,7 +15,7 @@ import { selectUser } from '../app/authSlice';
 import { errorMessage, fieldErrors } from '../api/api';
 import {
   useDeleteMyReviewMutation, useGetMyReviewQuery, useGetReviewsQuery, useSaveReviewMutation,
-} from '../api/catalogApi';
+} from '../api/reviewsApi';
 import { shortDate } from '../utils/format';
 import { palette } from '../theme';
 

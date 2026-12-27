@@ -1,6 +1,6 @@
 import { useSelector } from 'react-redux';
 import { selectUser } from '../app/authSlice';
-import { useGetWishlistQuery } from '../api/catalogApi';
+import { useGetWishlistQuery } from '../api/wishlistApi';
 
 /** Ids of the signed-in customer's saved products (one shared request for every heart on the page). */
 export function useSavedIds() {

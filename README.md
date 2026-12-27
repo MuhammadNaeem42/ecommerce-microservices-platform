@@ -22,20 +22,44 @@ when an order is placed.
 
 ## Architecture
 
-| Service | Port (internal) | Storage | What it does |
+| Service | Port (internal) | Own data | What it does |
 |---|---|---|---|
 | `web` (React + nginx) | 80, published as `WEB_PORT` (3000) | – | Storefront and admin panel; proxies `/api/<service>/` to the services below |
-| `authentication-service` | 7000 | MySQL | Sign-up, password sign-in (BCrypt), Google sign-in, JWTs, admin user management |
-| `common-data-service` | 9000 | MySQL, Redis, disk volume | Catalog, filters, home page, banners, image uploads, stock reservations |
-| `payment-service` | 9050 | MySQL | Checkout with Stripe, orders, fulfilment, refunds, cancellations, sales stats |
+| `authentication-service` | 7000 | MySQL `auth_db` | Sign-up, password sign-in (BCrypt), Google sign-in, JWTs, admin user management |
+| `common-data-service` (catalog) | 9000 | MySQL `catalog_db`, Redis, disk volume | Catalog, filters, home page, banners, image uploads, stock reservations, similar-product suggestions |
+| `payment-service` (orders) | 9050 | MySQL `order_db` | Checkout with Stripe or cash on delivery, orders, fulfilment, refunds, cancellations, sales stats |
+| `review-service` | 9120 | MySQL `review_db` | Ratings and reviews by customers who received the product, moderation |
+| `wishlist-service` | 9110 | MySQL `wishlist_db` | Saved items of signed-in customers |
+| `discount-service` | 9130 | MySQL `discount_db` | Discount codes, their rules and uses |
+| `recommendation-service` | 9140 | MySQL `recommendation_db` | "Customers also bought", learned from placed orders |
 | `search-suggestion-service` | 10000 | in memory | Type-ahead suggestions, rebuilt from the catalog every 10 seconds |
-| `seller-account-service` | 7500 | MySQL, MongoDB | Seller accounts, reviews, buyer–seller messages, notifications (API only) |
+| `seller-account-service` | 7500 | MySQL `seller_db`, MongoDB | Seller accounts, reviews, buyer–seller messages, notifications (API only) |
+
+**Each service owns its data.** Every service has its own database and its own MySQL user, which can reach
+that database only (one MySQL server runs them all; `db-init` creates the databases and users on start).
+No service reads another's tables: they work together through APIs only.
+
+How they work together:
+
+- **Orders → catalog**: prices and stock come from the catalog; stock is reserved per order.
+- **Orders → discounts**: the code is priced by discount-service and one use is held for the order.
+- **Reviews → orders**: may this customer review the product (was an order with it delivered)?
+- **Reviews → catalog**: each product's rating, for stars on cards and the **Top rated** sort.
+- **Wishlist, discounts, reviews → catalog**: product names, prices and whether a product is still for sale.
+- **Catalog → reviews, wishlist**: a deleted product's reviews and saved entries are dropped.
+- **Orders → recommendations, discounts**: what happened to each order (placed, paid, cancelled). Every
+  change to an order is marked in the same database transaction, and a job sends what changed every few
+  seconds, retrying until the other service answers (a transactional outbox). Only order references and
+  product ids leave the order service.
+
+A service that is down never loses an update: ratings, product deletions and order events are kept and sent
+again until they arrive. Admin is a role, not a service: each service checks the `ADMIN` role in the token
+for its own `/admin/` endpoints.
 
 Only the `web` container is published. The browser talks to one origin, and nginx forwards
-`/api/auth/`, `/api/catalog/`, `/api/payment/`, `/api/search/` and `/api/seller/` to the matching service.
-The services share one JWT signing secret: the authentication service issues tokens, and the other services
-verify them. Service-to-service calls (payment → catalog stock) use `INTERNAL_API_KEY`, and nginx blocks
-`/internal/` paths from outside.
+`/api/<service>/` to the matching service. The services share one JWT signing secret: the authentication
+service issues tokens, and the other services verify them. Service-to-service calls use `INTERNAL_API_KEY`,
+and nginx blocks `/internal/` paths from outside.
 
 ### Checkout and stock
 
@@ -67,8 +91,8 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
 ### Recommendations
 
 - **Customers also bought** (product page, and first in the other shelves): products that appear in the same
-  placed orders, most shared orders first. Abandoned checkouts, cancelled orders and full refunds are left
-  out, and only product ids leave the payment service.
+  placed orders, most shared orders first (recommendation-service). Abandoned checkouts, cancelled orders
+  and full refunds are left out, and only product ids leave the order service.
 - **You may also like / Recommended for you / You might also like** (product page, home page, bag): products
   for sale that share a category (3 points), brand (2) or, alongside one of those, department (1) with what
   the shopper viewed, ordered or has in the bag. The most recently viewed product counts most. Out-of-stock
@@ -81,15 +105,15 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   The list shows live prices and stock; hidden products drop off until they are shown again, and deleted
   products are removed.
 - **Reviews**: a customer can rate (1 to 5 stars) and review a product once an order containing it has been
-  delivered and not fully refunded; the catalog asks the payment service before accepting a review. One
+  delivered and not fully refunded; review-service asks the order service before accepting a review. One
   review per customer and product, which they can edit or delete. Reviews show the reviewer's first name and
   last initial, never the username. Admins can hide a review (it stops counting in the rating) or delete it.
   Products can be sorted by **Top rated**.
 - **Discount codes**: admins create percentage or fixed-amount codes with an optional minimum spend, last
   day, total number of uses and a once-per-customer rule (by email and account). A code only reduces the
-  items subtotal, never delivery or the cash on delivery fee, and is checked again on the server when the
-  order is placed. Uses are counted from the orders themselves: cancelled orders give their use back, and a
-  card checkout being paid holds a use for 30 minutes. Checking a code is rate limited per address by nginx.
+  items subtotal, never delivery or the cash on delivery fee, and is checked again by discount-service when
+  the order is placed. Placing an order takes one use; cancelled orders give it back, and a card checkout that
+  is never paid releases its use after 30 minutes. Checking a code is rate limited per address by nginx.
 
 ## Running it
 
@@ -105,6 +129,15 @@ cp .env.example .env     # then fill in the values (see below)
 Open http://localhost:3000. Stop with `./stop-all.sh`. Databases and uploaded images are kept in volumes;
 `./stop-all.sh -v` deletes them.
 
+**Upgrading from a version with one shared database:** add the `*_DB_PASSWORD` values from `.env.example` to
+your `.env` and start as usual. `db-init` creates the new databases and moves each table, with its data, to
+the service that owns it. The move is a rename, so it takes seconds and copies nothing. Back up first:
+
+```bash
+docker compose exec -T mysql-db sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --single-transaction \
+  --databases ecommerce_app_database' > backup.sql
+```
+
 ### Becoming an admin
 
 Put your email in `ADMIN_EMAILS` before starting, then create an account with that email (or sign in with
@@ -118,7 +151,8 @@ can make other users admins. The dashboard lists what is left to set up before t
 | `STORE_NAME` | Shown in the header, the browser tab and on Stripe receipts |
 | `WEB_PORT`, `PUBLIC_URL` | Port to serve on and the address people open |
 | `ADMIN_EMAILS` | Comma-separated emails that get admin rights |
-| `MYSQL_*`, `REDIS_PASSWORD` | Database credentials, used only inside the compose network |
+| `MYSQL_ROOT_PASSWORD`, `REDIS_PASSWORD` | Database admin credentials, used only inside the compose network |
+| `AUTH_DB_PASSWORD`, `CATALOG_DB_PASSWORD`, `ORDER_DB_PASSWORD`, `SELLER_DB_PASSWORD`, `REVIEW_DB_PASSWORD`, `WISHLIST_DB_PASSWORD`, `DISCOUNT_DB_PASSWORD`, `RECOMMENDATION_DB_PASSWORD` | One per service's database user: `openssl rand -hex 24` each (letters, digits, `-` and `_` only) |
 | `JWT_SECRET` | Random string of 32+ characters: `openssl rand -base64 48` |
 | `JWT_EXPIRATION_HOURS` | How long a sign-in lasts (default 24) |
 | `INTERNAL_API_KEY` | Random string for service-to-service calls: `openssl rand -hex 24` |
@@ -155,8 +189,8 @@ npm run dev                  # http://localhost:3000, proxies /api/* like nginx 
 
 ## Tests
 
-Each service has tests that run against an in-memory H2 database with Stripe mocked, so nothing else needs to
-be running:
+Each service has tests that run against an in-memory H2 database, with Stripe and the other services mocked,
+so nothing else needs to be running:
 
 ```bash
 cd server/payment-service && ./mvnw verify
@@ -167,7 +201,8 @@ They cover, among other things: server-side pricing, declined cards followed by 
 when stock runs out after payment, partial and full refunds, idempotent stock reservation and release, admin
 access rules, image upload validation, BCrypt with the upgrade of legacy MD5 hashes, Google sign-in, the
 bag's stock and price syncing, safe redirects after sign-in, verified-buyer reviews and moderation, saved
-items, and discount code limits.
+items, discount code limits and holds, and the retries between services (order events, ratings, product
+deletions).
 
 ## API overview
 
@@ -177,19 +212,22 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `POST /api/auth/auth/google`, `GET /api/auth/auth/me`; admin: `GET /api/auth/admin/users`,
   `GET /api/auth/admin/users/stats`, `PATCH /api/auth/admin/users/{id}`
 - **Catalog** `GET /api/catalog/home`, `/navigation`, `/products`, `/products/{id}`, `/products/lookup?ids=`,
-  `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`, `GET /products/{id}/reviews`;
-  signed in: `GET|PUT|DELETE /products/{id}/reviews/mine`, `GET /wishlist`, `PUT|DELETE /wishlist/{productId}`;
+  `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`;
   admin: CRUD on `/admin/departments|categories|brands|products|banners`, `GET /admin/inventory`,
-  `POST /admin/uploads`, `GET /admin/reviews`, `PATCH|DELETE /admin/reviews/{id}`
+  `POST /admin/uploads`
+- **Reviews** `GET /api/reviews/products/{id}/reviews`; signed in: `GET|PUT|DELETE /products/{id}/reviews/mine`;
+  admin: `GET /admin/reviews`, `PATCH|DELETE /admin/reviews/{id}`
+- **Saved items** (signed in) `GET /api/wishlist/items`, `PUT|DELETE /items/{productId}`
+- **Discounts** `POST /api/discounts/check`; admin: `GET|POST /admin/discounts`, `PUT|DELETE /admin/discounts/{id}`
+- **Recommendations** `GET /api/recommendations/bought-together?productIds=&limit=`
 - **Search** `GET /api/search/suggestions?q=`
 - **Payment** `GET /api/payment/payment/config`, `POST /api/payment/payment/intent`,
   `POST /api/payment/payment/confirm`, `POST /api/payment/payment/cash-on-delivery`,
   `POST /api/payment/payment/webhook`, `GET /api/payment/orders`, `GET /api/payment/orders/{id}`,
-  `POST /api/payment/orders/{id}/cancel`, `GET /api/payment/recommendations/bought-together?productIds=`,
-  `POST /api/payment/payment/discounts/check`;
+  `POST /api/payment/orders/{id}/cancel`;
   admin: `GET /api/payment/admin/orders`, `GET /admin/orders/{id}`, `PATCH /admin/orders/{id}/fulfillment`,
   `POST /admin/orders/{id}/refunds`, `POST /admin/orders/{id}/cancel`, `POST /admin/orders/{id}/cash-received`,
-  `GET /admin/stats`, `GET|POST /admin/discounts`, `PUT|DELETE /admin/discounts/{id}`
+  `GET /admin/stats`
 - **Seller** `POST /api/seller/sellers`, `GET /sellers/me`, `GET|PUT /sellers/{id}`, `GET|POST /sellers/{id}/reviews`,
   `GET|POST /sellers/{id}/messages`, `GET /sellers/{id}/notifications`, `POST /sellers/{id}/notifications`
   (internal key)
