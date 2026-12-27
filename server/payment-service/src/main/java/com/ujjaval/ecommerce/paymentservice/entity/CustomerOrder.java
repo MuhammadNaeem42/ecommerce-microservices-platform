@@ -12,7 +12,8 @@ import java.util.List;
 @Table(name = "customer_order", indexes = {
         @Index(name = "idx_order_payment_intent", columnList = "paymentIntentId", unique = true),
         @Index(name = "idx_order_username", columnList = "username, createdAt"),
-        @Index(name = "idx_order_paid_at", columnList = "paidAt")
+        @Index(name = "idx_order_paid_at", columnList = "paidAt"),
+        @Index(name = "idx_order_discount_code", columnList = "discountCode")
 })
 public class CustomerOrder {
 
@@ -73,6 +74,10 @@ public class CustomerOrder {
     private long deliveryChargeCents;
     /** Cash on delivery handling fee; null on older orders. */
     private Long paymentFeeCents;
+    /** Discount code used (as typed by the admin when created) and what it took off the subtotal. */
+    @Column(length = 32)
+    private String discountCode;
+    private Long discountCents;
     private long totalCents;
     /** Sum of successful and pending refunds; Stripe webhooks keep it in step with the dashboard. */
     private long refundedCents;
@@ -177,6 +182,9 @@ public class CustomerOrder {
     public long getDeliveryChargeCents() { return deliveryChargeCents; }
     public void setDeliveryChargeCents(long deliveryChargeCents) { this.deliveryChargeCents = deliveryChargeCents; }
     public long getPaymentFeeCents() { return paymentFeeCents == null ? 0 : paymentFeeCents; }
+    public String getDiscountCode() { return discountCode; }
+    public long getDiscountCents() { return discountCents == null ? 0 : discountCents; }
+    public void setDiscount(String code, long cents) { this.discountCode = code; this.discountCents = cents; }
     public void setPaymentFeeCents(long paymentFeeCents) { this.paymentFeeCents = paymentFeeCents; }
     public long getTotalCents() { return totalCents; }
     public void setTotalCents(long totalCents) { this.totalCents = totalCents; }

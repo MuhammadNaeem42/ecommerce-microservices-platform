@@ -88,6 +88,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:?Set INTERNAL_API_KEY in .env (e.g. openssl rand -hex 24)}
+      # asked before a review is accepted (did this customer receive the product?)
+      PAYMENT_SERVICE_URL: http://payment-service:9050
       UPLOADS_DIR: /data/uploads
       ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
     volumes:

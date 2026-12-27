@@ -8,6 +8,7 @@ import com.ujjaval.ecommerce.paymentservice.entity.CustomerOrder;
 import com.ujjaval.ecommerce.paymentservice.gateway.PaymentGateway;
 import com.ujjaval.ecommerce.paymentservice.gateway.PaymentGateway.*;
 import com.ujjaval.ecommerce.paymentservice.repository.CustomerOrderRepository;
+import com.ujjaval.ecommerce.paymentservice.repository.DiscountCodeRepository;
 import com.ujjaval.ecommerce.paymentservice.repository.OrderRefundRepository;
 import com.ujjaval.ecommerce.paymentservice.service.StockSyncService;
 import io.jsonwebtoken.Jwts;
@@ -35,6 +36,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -53,6 +56,7 @@ class PaymentFlowTest {
     @Autowired private OrderRefundRepository refunds;
     @Autowired private StockSyncService stockSync;
     @Autowired private JdbcTemplate jdbc;
+    @Autowired private DiscountCodeRepository discountCodes;
 
     @MockitoBean private PaymentGateway gateway;
     @MockitoBean private CatalogClient catalog;
@@ -63,6 +67,7 @@ class PaymentFlowTest {
     void setUp() {
         refunds.deleteAll();
         orders.deleteAll();
+        discountCodes.deleteAll();
         when(gateway.isConfigured()).thenReturn(true);
         when(gateway.publishableKey()).thenReturn("pk_test_unit");
         when(catalog.lookup(anyCollection())).thenReturn(Map.of(
@@ -533,5 +538,176 @@ class PaymentFlowTest {
                 .andExpect(jsonPath("$[0]").value(4));
         mvc.perform(get("/recommendations/bought-together").param("productIds", "abc"))
                 .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    private void discount(String admin, String json) throws Exception {
+        as(admin, post("/admin/discounts").contentType(MediaType.APPLICATION_JSON).content(json))
+                .andExpect(status().isCreated());
+    }
+
+    private ResultActions check(String token, String code, String items, String email) throws Exception {
+        return as(token, post("/payment/discounts/check").contentType(MediaType.APPLICATION_JSON).content("""
+                {"code":"%s","items":%s%s}""".formatted(code, items,
+                email == null ? "" : ",\"email\":\"" + email + "\"")));
+    }
+
+    @Test
+    void discountCodesArePricedAndCheckedOnTheServer() throws Exception {
+        String admin = token("boss", "ADMIN");
+        String twoDresses = "[{\"productId\":1,\"quantity\":2}]";
+        String oneDress = "[{\"productId\":1,\"quantity\":1}]";
+
+        as(token("jane", "USER"), get("/admin/discounts")).andExpect(status().isForbidden());
+        discount(admin, """
+                {"code":"save10","type":"PERCENT","amount":10,"minSubtotal":50,"active":true}""");
+        discount(admin, """
+                {"code":"FIVE","type":"FIXED","amount":5,"active":true}""");
+        discount(admin, """
+                {"code":"OLD","type":"FIXED","amount":5,"expiresAt":"2020-01-01T00:00:00Z","active":true}""");
+        discount(admin, """
+                {"code":"PAUSED","type":"FIXED","amount":5,"active":false}""");
+        as(admin, post("/admin/discounts").contentType(MediaType.APPLICATION_JSON).content("""
+                {"code":"SAVE10","type":"FIXED","amount":1,"active":true}""")).andExpect(status().isConflict());
+        as(admin, post("/admin/discounts").contentType(MediaType.APPLICATION_JSON).content("""
+                {"code":"TOO-MUCH","type":"PERCENT","amount":150,"active":true}"""))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.details.amount").exists());
+        as(admin, post("/admin/discounts").contentType(MediaType.APPLICATION_JSON).content("""
+                {"code":"no spaces","type":"FIXED","amount":1,"active":true}"""))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.details.code").exists());
+
+        check(null, "save10", oneDress, null).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error").value("Spend 50.00 USD or more on items to use this code."));
+        check(null, " save10 ", twoDresses, null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value("SAVE10"))
+                .andExpect(jsonPath("$.label").value("10% off orders of 50.00 USD or more"))
+                .andExpect(jsonPath("$.subtotal").value(80.0))
+                .andExpect(jsonPath("$.discount").value(8.0));
+        check(null, "NOPE", twoDresses, null).andExpect(jsonPath("$.error").value("This code is not valid."));
+        check(null, "PAUSED", twoDresses, null).andExpect(jsonPath("$.error").value("This code is not valid."));
+        check(null, "OLD", twoDresses, null).andExpect(jsonPath("$.error").value("This code has expired."));
+        // a fixed amount never takes the subtotal below zero
+        discount(admin, """
+                {"code":"BIG","type":"FIXED","amount":500,"active":true}""");
+        check(null, "BIG", oneDress, null).andExpect(jsonPath("$.discount").value(40.0));
+
+        // card: 80 - 8 + 10 premium delivery
+        String body = as(null, post("/payment/intent").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":%s,"shippingOption":"PREMIUM","shippingAddress":%s,"discountCode":"save10"}"""
+                .formatted(twoDresses, ADDRESS)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.discount").value(8.0))
+                .andExpect(jsonPath("$.total").value(82.0))
+                .andReturn().getResponse().getContentAsString();
+        long card = ((Number) JsonPath.read(body, "$.orderId")).longValue();
+        verify(gateway).createPaymentIntent(argThat(c -> c.amountCents() == 8200));
+        assertThat(orders.findById(card).orElseThrow().getDiscountCode()).isEqualTo("SAVE10");
+        // an invalid code stops the checkout instead of being dropped silently
+        as(null, post("/payment/intent").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":%s,"shippingOption":"STANDARD","shippingAddress":%s,"discountCode":"OLD"}"""
+                .formatted(twoDresses, ADDRESS)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.details.discountCode").value("This code has expired."));
+
+        // cash on delivery: 15 - 5 + 2.50 fee (the fee and delivery are never discounted)
+        String jane = token("jane", "USER");
+        as(jane, post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":[{"productId":4,"quantity":1}],"shippingOption":"STANDARD","shippingAddress":%s,
+                 "discountCode":"five","expectedTotal":12.50}""".formatted(ADDRESS)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.discountCode").value("FIVE"))
+                .andExpect(jsonPath("$.discount").value(5.0))
+                .andExpect(jsonPath("$.subtotal").value(15.0))
+                .andExpect(jsonPath("$.total").value(12.5));
+
+        // a 100% code with free delivery leaves nothing to charge a card
+        discount(admin, """
+                {"code":"FREE","type":"PERCENT","amount":100,"active":true}""");
+        as(null, post("/payment/intent").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":%s,"shippingOption":"STANDARD","shippingAddress":%s,"discountCode":"FREE"}"""
+                .formatted(oneDress, ADDRESS)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(containsString("cash on delivery")));
+
+        as(admin, get("/admin/discounts")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.code=='SAVE10')].uses").value(contains(1)))
+                .andExpect(jsonPath("$[?(@.code=='FIVE')].uses").value(contains(1)))
+                .andExpect(jsonPath("$[?(@.code=='OLD')].expired").value(contains(true)))
+                .andExpect(jsonPath("$[?(@.code=='BIG')].uses").value(contains(0)));
+
+        // a used code cannot be renamed, but can be changed or deleted; orders keep what they were given
+        long five = discountCodes.findByCode("FIVE").orElseThrow().getId();
+        as(admin, put("/admin/discounts/" + five).contentType(MediaType.APPLICATION_JSON).content("""
+                {"code":"FIVER","type":"FIXED","amount":5,"active":true}""")).andExpect(status().isConflict());
+        as(admin, put("/admin/discounts/" + five).contentType(MediaType.APPLICATION_JSON).content("""
+                {"code":"FIVE","type":"FIXED","amount":6,"active":false}"""))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.active").value(false));
+        as(admin, delete("/admin/discounts/" + five)).andExpect(status().isNoContent());
+        as(jane, get("/orders")).andExpect(jsonPath("$[0].discountCode").value("FIVE"))
+                .andExpect(jsonPath("$[0].discount").value(5.0));
+    }
+
+    @Test
+    void limitedCodesCountPlacedOrdersAndGiveUsesBackOnCancel() throws Exception {
+        String admin = token("boss", "ADMIN");
+        String scarf = "[{\"productId\":4,\"quantity\":1}]";
+        discount(admin, """
+                {"code":"ONE-LEFT","type":"FIXED","amount":2,"usageLimit":1,"active":true}""");
+        discount(admin, """
+                {"code":"WELCOME","type":"PERCENT","amount":20,"oncePerCustomer":true,"active":true}""");
+
+        String jane = token("jane", "USER");
+        String body = as(jane, post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":%s,"shippingOption":"STANDARD","shippingAddress":%s,"discountCode":"ONE-LEFT"}"""
+                .formatted(scarf, ADDRESS))).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long first = ((Number) JsonPath.read(body, "$.orderId")).longValue();
+        check(null, "ONE-LEFT", scarf, null).andExpect(jsonPath("$.error").value("This code has been used up."));
+        // cancelling gives the use back
+        as(jane, post("/orders/" + first + "/cancel")).andExpect(status().isOk());
+        check(null, "ONE-LEFT", scarf, null).andExpect(status().isOk());
+        checkout(null, "[{\"productId\":4,\"quantity\":1}]", "STANDARD"); // no code: not counted
+        check(null, "ONE-LEFT", scarf, null).andExpect(status().isOk());
+        // a card checkout still being paid holds the last use
+        as(null, post("/payment/intent").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":%s,"shippingOption":"STANDARD","shippingAddress":%s,"discountCode":"ONE-LEFT"}"""
+                .formatted(scarf, ADDRESS))).andExpect(status().isCreated());
+        check(null, "ONE-LEFT", scarf, null).andExpect(jsonPath("$.error").value("This code has been used up."));
+
+        // once per customer: by email for guests, by email or account when signed in
+        as(jane, post("/payment/cash-on-delivery").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":%s,"shippingOption":"STANDARD","shippingAddress":%s,"discountCode":"WELCOME"}"""
+                .formatted(scarf, ADDRESS))).andExpect(status().isCreated());
+        check(null, "WELCOME", scarf, "jane@example.com")
+                .andExpect(jsonPath("$.error").value("You have already used this code."));
+        check(jane, "WELCOME", scarf, null).andExpect(jsonPath("$.error").value("You have already used this code."));
+        check(jane, "WELCOME", scarf, "other@example.com")
+                .andExpect(jsonPath("$.error").value("You have already used this code."));
+        check(token("sam", "USER"), "WELCOME", scarf, "sam@example.com").andExpect(status().isOk())
+                .andExpect(jsonPath("$.discount").value(3.0));
+        check(null, "WELCOME", scarf, null).andExpect(status().isOk());
+    }
+
+    @Test
+    void catalogCanAskWhetherACustomerReceivedAProduct() throws Exception {
+        String admin = token("boss", "ADMIN");
+        String url = "/internal/purchases/check?username=jane&productId=1";
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).header("X-Internal-Api-Key", "wrong")).andExpect(status().isUnauthorized());
+        as(admin, get(url)).andExpect(status().isForbidden());
+
+        long id = cashOrder(token("jane", "USER"), "[{\"productId\":1,\"quantity\":1}]");
+        mvc.perform(get(url).header("X-Internal-Api-Key", "internal-test-key"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.received").value(false));
+        as(admin, post("/admin/orders/" + id + "/cash-received")).andExpect(status().isOk());
+        mvc.perform(get(url).header("X-Internal-Api-Key", "internal-test-key"))
+                .andExpect(jsonPath("$.received").value(true));
+        mvc.perform(get("/internal/purchases/check?username=jane&productId=2").header("X-Internal-Api-Key", "internal-test-key"))
+                .andExpect(jsonPath("$.received").value(false));
+        mvc.perform(get("/internal/purchases/check?username=sam&productId=1").header("X-Internal-Api-Key", "internal-test-key"))
+                .andExpect(jsonPath("$.received").value(false));
+        // fully refunded: most likely sent back
+        as(admin, post("/admin/orders/" + id + "/refunds").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(jsonPath("$.paymentStatus").value("REFUNDED"));
+        mvc.perform(get(url).header("X-Internal-Api-Key", "internal-test-key"))
+                .andExpect(jsonPath("$.received").value(false));
     }
 }

@@ -25,7 +25,61 @@ export const catalogApi = api.injectEndpoints({
       providesTags: ['Catalog'],
     }),
 
+    // ---- saved products (signed-in customers) ----
+    getWishlist: build.query({ query: () => 'catalog/wishlist', providesTags: ['Wishlist'] }),
+    /** product: the card to show straight away; the list is updated before the server answers. */
+    addToWishlist: build.mutation({
+      query: ({ product }) => ({ url: `catalog/wishlist/${product.id}`, method: 'PUT' }),
+      async onQueryStarted({ product }, { dispatch, queryFulfilled }) {
+        const patch = dispatch(catalogApi.util.updateQueryData('getWishlist', undefined, (list) => {
+          if (!list.some((p) => p.id === product.id)) list.unshift(product);
+        }));
+        try { await queryFulfilled; } catch { patch.undo(); }
+      },
+      invalidatesTags: (_r, error) => (error ? ['Wishlist'] : []),
+    }),
+    removeFromWishlist: build.mutation({
+      query: (productId) => ({ url: `catalog/wishlist/${productId}`, method: 'DELETE' }),
+      async onQueryStarted(productId, { dispatch, queryFulfilled }) {
+        const patch = dispatch(catalogApi.util.updateQueryData('getWishlist', undefined,
+          (list) => list.filter((p) => p.id !== productId)));
+        try { await queryFulfilled; } catch { patch.undo(); }
+      },
+    }),
+
+    // ---- reviews ----
+    getReviews: build.query({
+      query: ({ productId, ...params }) => `catalog/products/${productId}/reviews${toQuery(params)}`,
+      providesTags: (_r, _e, { productId }) => [{ type: 'Reviews', id: productId }],
+    }),
+    getMyReview: build.query({
+      query: (productId) => `catalog/products/${productId}/reviews/mine`,
+      providesTags: (_r, _e, productId) => [{ type: 'Reviews', id: `mine-${productId}` }],
+    }),
+    saveReview: build.mutation({
+      query: ({ productId, body }) => ({ url: `catalog/products/${productId}/reviews/mine`, method: 'PUT', body }),
+      invalidatesTags: (_r, _e, { productId }) => [{ type: 'Reviews', id: productId },
+        { type: 'Reviews', id: `mine-${productId}` }, 'Catalog', 'AdminReviews'],
+    }),
+    deleteMyReview: build.mutation({
+      query: (productId) => ({ url: `catalog/products/${productId}/reviews/mine`, method: 'DELETE' }),
+      invalidatesTags: (_r, _e, productId) => [{ type: 'Reviews', id: productId },
+        { type: 'Reviews', id: `mine-${productId}` }, 'Catalog', 'AdminReviews'],
+    }),
+
     // ---- administration ----
+    getAdminReviews: build.query({
+      query: (params) => `catalog/admin/reviews${toQuery(params)}`,
+      providesTags: ['AdminReviews'],
+    }),
+    setReviewHidden: build.mutation({
+      query: ({ id, hidden }) => ({ url: `catalog/admin/reviews/${id}`, method: 'PATCH', body: { hidden } }),
+      invalidatesTags: ['AdminReviews', 'Reviews', 'Catalog'],
+    }),
+    deleteReview: build.mutation({
+      query: (id) => ({ url: `catalog/admin/reviews/${id}`, method: 'DELETE' }),
+      invalidatesTags: ['AdminReviews', 'Reviews', 'Catalog'],
+    }),
     getTaxonomy: build.query({
       query: (kind) => path(kind),
       providesTags: (_r, _e, kind) => [{ type: 'Taxonomy', id: kind }],
@@ -52,12 +106,12 @@ export const catalogApi = api.injectEndpoints({
         method: id ? 'PUT' : 'POST',
         body,
       }),
-      invalidatesTags: ['AdminProducts', 'Catalog', { type: 'Taxonomy', id: 'brands' },
+      invalidatesTags: ['AdminProducts', 'Catalog', 'Wishlist', { type: 'Taxonomy', id: 'brands' },
         { type: 'Taxonomy', id: 'categories' }, { type: 'Taxonomy', id: 'departments' }],
     }),
     deleteProduct: build.mutation({
       query: (id) => ({ url: `catalog/admin/products/${id}`, method: 'DELETE' }),
-      invalidatesTags: ['AdminProducts', 'Catalog'],
+      invalidatesTags: ['AdminProducts', 'Catalog', 'Wishlist', 'AdminReviews'],
     }),
     getInventory: build.query({
       query: (threshold = 5) => `catalog/admin/inventory?lowStockThreshold=${threshold}`,
@@ -87,4 +141,7 @@ export const {
   useLookupProductsQuery, useGetProductCardsQuery, useGetRecommendationsQuery, useGetTaxonomyQuery, useSaveTaxonomyMutation, useDeleteTaxonomyMutation,
   useGetAdminProductsQuery, useGetAdminProductQuery, useSaveProductMutation, useDeleteProductMutation,
   useGetInventoryQuery, useGetBannersQuery, useSaveBannerMutation, useDeleteBannerMutation, useUploadImageMutation,
+  useGetWishlistQuery, useAddToWishlistMutation, useRemoveFromWishlistMutation,
+  useGetReviewsQuery, useGetMyReviewQuery, useSaveReviewMutation, useDeleteMyReviewMutation,
+  useGetAdminReviewsQuery, useSetReviewHiddenMutation, useDeleteReviewMutation,
 } = catalogApi;

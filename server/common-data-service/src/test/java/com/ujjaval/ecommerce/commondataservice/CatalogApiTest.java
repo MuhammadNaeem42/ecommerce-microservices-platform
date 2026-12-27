@@ -3,6 +3,7 @@ package com.ujjaval.ecommerce.commondataservice;
 import com.jayway.jsonpath.JsonPath;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import com.ujjaval.ecommerce.commondataservice.client.PurchaseClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -13,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 
 import java.nio.charset.StandardCharsets;
@@ -20,6 +22,9 @@ import java.util.Date;
 import java.util.List;
 
 import static org.hamcrest.Matchers.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -35,12 +40,15 @@ class CatalogApiTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @MockitoBean
+    private PurchaseClient purchases;
+
     private final String admin = token("boss", "ADMIN");
     private final String user = token("jane", "USER");
 
     @BeforeEach
     void clean() {
-        for (String table : List.of("catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
+        for (String table : List.of("catalog_review", "catalog_wishlist_item", "catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
                 "catalog_product", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
             jdbc.execute("delete from " + table);
         }
@@ -51,7 +59,7 @@ class CatalogApiTest {
     }
 
     private static String token(String username, String role, String secret) {
-        return Jwts.builder().subject(username).claim("roles", List.of(role))
+        return Jwts.builder().subject(username).claim("roles", List.of(role)).claim("name", "Jane D.")
                 .expiration(new Date(System.currentTimeMillis() + 60_000))
                 .signWith(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8))).compact();
     }
@@ -150,7 +158,7 @@ class CatalogApiTest {
                 .andExpect(jsonPath("$.departments[?(@.id=='men')].count").value(contains(1)))
                 .andExpect(jsonPath("$.brands[?(@.id=='zen-wear')].count").value(contains(1)))
                 .andExpect(jsonPath("$.prices[0].count").value(1))
-                .andExpect(jsonPath("$.sorts.length()").value(4));
+                .andExpect(jsonPath("$.sorts.length()").value(5));
 
         mvc.perform(get("/products/" + cheapDress))
                 .andExpect(jsonPath("$.brand.slug").value("acme"))
@@ -307,5 +315,139 @@ class CatalogApiTest {
         mvc.perform(get("/products/lookup").param("ids", a + "," + b))
                 .andExpect(jsonPath("$[?(@.id==" + a + ")].stock").value(contains(3)))
                 .andExpect(jsonPath("$[?(@.id==" + b + ")].stock").value(contains(1)));
+    }
+
+    @Test
+    void customersSaveProductsForLater() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Dresses", false);
+        long brand = taxonomy("brands", "Acme", false);
+        long dress = product("Linen Wrap Dress", brand, dept, cat, "39.99", 3, true);
+        long skirt = product("Pleated Skirt", brand, dept, cat, "25.00", 0, true);
+        long draft = product("Draft Top", brand, dept, cat, "10.00", 5, false);
+
+        mvc.perform(get("/wishlist")).andExpect(status().isUnauthorized());
+        mvc.perform(put("/wishlist/" + dress)).andExpect(status().isUnauthorized());
+
+        as(user, put("/wishlist/" + dress)).andExpect(status().isNoContent());
+        as(user, put("/wishlist/" + dress)).andExpect(status().isNoContent()); // twice is harmless
+        as(user, put("/wishlist/" + skirt)).andExpect(status().isNoContent());
+        as(user, put("/wishlist/" + draft)).andExpect(status().isNotFound());
+        as(user, put("/wishlist/999999")).andExpect(status().isNotFound());
+
+        as(user, get("/wishlist")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].id").value(skirt)) // newest first
+                .andExpect(jsonPath("$[0].inStock").value(false))
+                .andExpect(jsonPath("$[1].name").value("Linen Wrap Dress"));
+        // each customer has their own list
+        as(token("sam", "USER"), get("/wishlist")).andExpect(jsonPath("$").isEmpty());
+
+        // hiding a product takes it off the list; showing it again brings it back
+        String hide = """
+                {"name":"Linen Wrap Dress","description":"Real product","brandId":%d,"departmentId":%d,"categoryId":%d,
+                 "price":39.99,"stock":3,"images":["https://cdn.example.com/x.jpg"],"active":%s}
+                """;
+        as(admin, put("/admin/products/" + dress).contentType(MediaType.APPLICATION_JSON)
+                .content(hide.formatted(brand, dept, cat, false))).andExpect(status().isOk());
+        as(user, get("/wishlist")).andExpect(jsonPath("$.length()").value(1));
+        as(admin, put("/admin/products/" + dress).contentType(MediaType.APPLICATION_JSON)
+                .content(hide.formatted(brand, dept, cat, true))).andExpect(status().isOk());
+        as(user, get("/wishlist")).andExpect(jsonPath("$.length()").value(2));
+
+        as(user, delete("/wishlist/" + skirt)).andExpect(status().isNoContent());
+        as(user, delete("/wishlist/" + skirt)).andExpect(status().isNoContent());
+        // deleting a product removes it from every list
+        as(admin, delete("/admin/products/" + dress)).andExpect(status().isNoContent());
+        as(user, get("/wishlist")).andExpect(jsonPath("$").isEmpty());
+    }
+
+    @Test
+    void onlyCustomersWhoReceivedAProductCanReviewIt() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Dresses", false);
+        long brand = taxonomy("brands", "Acme", false);
+        long dress = product("Linen Wrap Dress", brand, dept, cat, "39.99", 3, true);
+        long skirt = product("Pleated Skirt", brand, dept, cat, "25.00", 3, true);
+        String sam = token("sam", "USER");
+        when(purchases.hasReceived(any(), any())).thenReturn(PurchaseClient.Answer.NO);
+        when(purchases.hasReceived(eq("jane"), eq(dress))).thenReturn(PurchaseClient.Answer.YES);
+        when(purchases.hasReceived(eq("sam"), eq(dress))).thenReturn(PurchaseClient.Answer.YES);
+
+        mvc.perform(get("/products/" + dress + "/reviews")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.count").value(0))
+                .andExpect(jsonPath("$.summary.average").value(nullValue()));
+        mvc.perform(get("/products/" + dress + "/reviews/mine")).andExpect(status().isUnauthorized());
+        mvc.perform(put("/products/" + dress + "/reviews/mine").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rating\":5}")).andExpect(status().isUnauthorized());
+
+        // not delivered yet: no review
+        as(user, get("/products/" + skirt + "/reviews/mine"))
+                .andExpect(jsonPath("$.canReview").value(false))
+                .andExpect(jsonPath("$.reason").value(containsString("delivered")));
+        as(user, put("/products/" + skirt + "/reviews/mine").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rating\":1}")).andExpect(status().isForbidden());
+        // payment-service down: say so rather than refuse
+        when(purchases.hasReceived(eq("jane"), eq(skirt))).thenReturn(PurchaseClient.Answer.UNKNOWN);
+        as(user, put("/products/" + skirt + "/reviews/mine").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rating\":1}")).andExpect(status().isServiceUnavailable());
+
+        as(user, get("/products/" + dress + "/reviews/mine"))
+                .andExpect(jsonPath("$.canReview").value(true))
+                .andExpect(jsonPath("$.review").value(nullValue()));
+        as(user, put("/products/" + dress + "/reviews/mine").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rating\":6}")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.rating").exists());
+        as(user, put("/products/" + dress + "/reviews/mine").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rating\":4,\"title\":\"  Lovely fabric \",\"body\":\"Runs a little small.\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.author").value("Jane D."))
+                .andExpect(jsonPath("$.title").value("Lovely fabric"));
+        // writing again edits the same review
+        as(user, put("/products/" + dress + "/reviews/mine").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rating\":5,\"title\":\"Lovely fabric\",\"body\":\"\"}")).andExpect(status().isOk());
+        as(sam, put("/products/" + dress + "/reviews/mine").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rating\":2,\"body\":\"Colour faded after one wash.\"}")).andExpect(status().isOk());
+
+        mvc.perform(get("/products/" + dress + "/reviews")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.summary.count").value(2))
+                .andExpect(jsonPath("$.summary.average").value(3.5))
+                .andExpect(jsonPath("$.summary.distribution[4]").value(1))
+                .andExpect(jsonPath("$.summary.distribution[1]").value(1))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].rating").value(2)) // newest first: sam wrote after jane
+                .andExpect(jsonPath("$.items[1].body").value(nullValue())) // an empty body is stored as none
+                .andExpect(jsonPath("$.items[*].author").value(everyItem(not(anyOf(is("jane"), is("sam"))))));
+        mvc.perform(get("/products/" + dress + "/reviews").param("sort", "lowest"))
+                .andExpect(jsonPath("$.items[0].rating").value(2));
+        mvc.perform(get("/products/" + dress))
+                .andExpect(jsonPath("$.rating").value(3.5)).andExpect(jsonPath("$.reviewCount").value(2));
+        mvc.perform(get("/products").param("sort", "top_rated"))
+                .andExpect(jsonPath("$.items[0].id").value(dress))
+                .andExpect(jsonPath("$.items[0].reviewCount").value(2))
+                .andExpect(jsonPath("$.items[1].rating").value(nullValue()));
+
+        // moderation: a hidden review is neither shown nor counted
+        as(user, get("/admin/reviews")).andExpect(status().isForbidden());
+        String list = as(admin, get("/admin/reviews").param("q", "faded")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].username").value("sam"))
+                .andExpect(jsonPath("$.items[0].productName").value("Linen Wrap Dress"))
+                .andReturn().getResponse().getContentAsString();
+        long samReview = ((Number) JsonPath.read(list, "$.items[0].id")).longValue();
+        as(admin, patch("/admin/reviews/" + samReview).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"hidden\":true}")).andExpect(status().isNoContent());
+        mvc.perform(get("/products/" + dress + "/reviews"))
+                .andExpect(jsonPath("$.summary.count").value(1))
+                .andExpect(jsonPath("$.items.length()").value(1));
+        mvc.perform(get("/products/" + dress)).andExpect(jsonPath("$.rating").value(5.0));
+        as(admin, get("/admin/reviews").param("hidden", "true")).andExpect(jsonPath("$.total").value(1));
+
+        // customers can delete their own review; the rating follows
+        as(user, delete("/products/" + dress + "/reviews/mine")).andExpect(status().isNoContent());
+        mvc.perform(get("/products/" + dress))
+                .andExpect(jsonPath("$.rating").value(nullValue())).andExpect(jsonPath("$.reviewCount").value(0));
+        as(admin, delete("/admin/reviews/" + samReview)).andExpect(status().isNoContent());
+        as(admin, get("/admin/reviews")).andExpect(jsonPath("$.total").value(0));
     }
 }

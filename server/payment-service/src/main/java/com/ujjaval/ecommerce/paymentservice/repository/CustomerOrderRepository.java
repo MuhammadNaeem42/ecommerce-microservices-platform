@@ -75,4 +75,45 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, Lo
                                                       Collection<FulfillmentStatus> fulfillment);
 
     long countByPaymentStatus(PaymentStatus status);
+
+    /** Whether the customer has a delivered, non-cancelled order containing the product. */
+    @Query("""
+            select count(o) > 0 from CustomerOrder o join o.items i
+            where o.username = :username and i.productId = :productId
+              and o.fulfillmentStatus = com.ujjaval.ecommerce.paymentservice.entity.FulfillmentStatus.DELIVERED
+              and o.paymentStatus in :statuses
+            """)
+    boolean hasReceived(@Param("username") String username, @Param("productId") Long productId,
+                        @Param("statuses") Collection<PaymentStatus> statuses);
+
+    /**
+     * Orders that used a discount code: placed and not cancelled, plus card checkouts still being paid that
+     * started after pendingSince (so the last use of a limited code is held while someone pays). With an email
+     * or username, only that customer's orders count.
+     */
+    @Query("""
+            select count(o) from CustomerOrder o
+            where o.discountCode = :code
+              and o.fulfillmentStatus <> com.ujjaval.ecommerce.paymentservice.entity.FulfillmentStatus.CANCELLED
+              and (o.paymentStatus in :placed
+                   or (o.paymentStatus = com.ujjaval.ecommerce.paymentservice.entity.PaymentStatus.PENDING_PAYMENT
+                       and o.createdAt >= :pendingSince))
+              and ((:email is null and :username is null) or o.customerEmail = :email or o.username = :username)
+            """)
+    long countDiscountUses(@Param("code") String code, @Param("placed") Collection<PaymentStatus> placed,
+                           @Param("pendingSince") Instant pendingSince, @Param("email") String email,
+                           @Param("username") String username);
+
+    /** [code, uses] for the admin list (same rule as countDiscountUses, without the email filter). */
+    @Query("""
+            select o.discountCode, count(o) from CustomerOrder o
+            where o.discountCode in :codes
+              and o.fulfillmentStatus <> com.ujjaval.ecommerce.paymentservice.entity.FulfillmentStatus.CANCELLED
+              and (o.paymentStatus in :placed
+                   or (o.paymentStatus = com.ujjaval.ecommerce.paymentservice.entity.PaymentStatus.PENDING_PAYMENT
+                       and o.createdAt >= :pendingSince))
+            group by o.discountCode
+            """)
+    List<Object[]> discountUses(@Param("codes") Collection<String> codes, @Param("placed") Collection<PaymentStatus> placed,
+                                @Param("pendingSince") Instant pendingSince);
 }

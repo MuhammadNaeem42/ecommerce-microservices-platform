@@ -34,6 +34,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers("/internal/**").hasRole("INTERNAL")
+                        .requestMatchers("/wishlist", "/wishlist/**", "/products/*/reviews/mine").authenticated()
                         .requestMatchers(HttpMethod.GET, "/**").permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().denyAll())

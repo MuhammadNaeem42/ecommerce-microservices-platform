@@ -18,6 +18,8 @@ import CategoryOutlined from '@mui/icons-material/CategoryOutlined';
 import ViewCarouselOutlined from '@mui/icons-material/ViewCarouselOutlined';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import PeopleOutlined from '@mui/icons-material/PeopleOutlined';
+import RateReviewOutlined from '@mui/icons-material/RateReviewOutlined';
+import SellOutlined from '@mui/icons-material/SellOutlined';
 import StorefrontOutlined from '@mui/icons-material/StorefrontOutlined';
 import { selectUser } from '../../app/authSlice';
 import { STORE_NAME } from '../../config';
@@ -30,6 +32,8 @@ const NAV = [
   { to: '/admin/products', label: 'Products', icon: <CheckroomOutlined /> },
   { to: '/admin/catalog', label: 'Catalog setup', icon: <CategoryOutlined /> },
   { to: '/admin/homepage', label: 'Homepage', icon: <ViewCarouselOutlined /> },
+  { to: '/admin/discounts', label: 'Discount codes', icon: <SellOutlined /> },
+  { to: '/admin/reviews', label: 'Reviews', icon: <RateReviewOutlined /> },
   { to: '/admin/users', label: 'Users', icon: <PeopleOutlined /> },
 ];
 

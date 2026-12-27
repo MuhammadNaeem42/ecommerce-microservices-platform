@@ -31,6 +31,8 @@ import static com.ujjaval.ecommerce.paymentservice.service.Money.toCents;
 public class OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
+    /** Stripe refuses smaller charges (0.50 in USD and most currencies). */
+    static final long MIN_CARD_CHARGE_CENTS = 50;
 
     private final CustomerOrderRepository orders;
     private final OrderRefundRepository refunds;
@@ -40,12 +42,14 @@ public class OrderService {
     private final StockSyncService stockSync;
     private final OrderCancellation cancellation;
     private final CashOnDeliverySettings cod;
+    private final DiscountService discounts;
     private final TransactionTemplate tx;
     private final String currency;
 
     public OrderService(CustomerOrderRepository orders, OrderRefundRepository refunds, CatalogClient catalog,
                         PaymentGateway gateway, PaymentSync paymentSync, StockSyncService stockSync,
-                        OrderCancellation cancellation, CashOnDeliverySettings cod, TransactionTemplate tx,
+                        OrderCancellation cancellation, CashOnDeliverySettings cod, DiscountService discounts,
+                        TransactionTemplate tx,
                         @Value("${stripe.currency:usd}") String currency) {
         this.orders = orders;
         this.refunds = refunds;
@@ -55,6 +59,7 @@ public class OrderService {
         this.stockSync = stockSync;
         this.cancellation = cancellation;
         this.cod = cod;
+        this.discounts = discounts;
         this.tx = tx;
         this.currency = currency.toLowerCase(Locale.ROOT);
     }
@@ -76,6 +81,11 @@ public class OrderService {
             throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "Card payments are not set up on this store yet.");
         }
         CustomerOrder order = priceOrder(request, username);
+        if (order.getTotalCents() < MIN_CARD_CHARGE_CENTS) {
+            throw new ApiException(HttpStatus.CONFLICT, "Card payments need a total of at least "
+                    + fromCents(MIN_CARD_CHARGE_CENTS) + " " + currency.toUpperCase(Locale.ROOT)
+                    + ". Choose cash on delivery instead.");
+        }
         order.setPaymentMethod(PaymentMethod.CARD);
         order.setPaymentStatus(PaymentStatus.PENDING_PAYMENT);
         CustomerOrder saved = orders.save(order);
@@ -96,8 +106,8 @@ public class OrderService {
         saved = orders.save(saved);
         log.info("Order {} created for {} cents, PaymentIntent {}", saved.getId(), saved.getTotalCents(), intent.id());
         return new CreatePaymentIntentResponse(saved.getId(), intent.id(), intent.clientSecret(), currency,
-                fromCents(saved.getSubtotalCents()), fromCents(saved.getDeliveryChargeCents()),
-                fromCents(saved.getTotalCents()));
+                fromCents(saved.getSubtotalCents()), fromCents(saved.getDiscountCents()),
+                fromCents(saved.getDeliveryChargeCents()), fromCents(saved.getTotalCents()));
     }
 
     /**
@@ -168,19 +178,39 @@ public class OrderService {
         return view(id);
     }
 
-    /** Builds an unsaved order priced from the catalog, after checking every item can be sold. */
-    private CustomerOrder priceOrder(CreatePaymentIntentRequest request, String username) {
-        ShippingOption shipping = ShippingOption.fromId(request.shippingOption())
-                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Unknown delivery option."));
+    /** What a discount code would take off this bag, priced from the catalog. Nothing is saved. */
+    public DiscountCheckResponse checkDiscount(DiscountCheckRequest request, String username) {
+        Map<Long, Integer> quantities = quantities(request.items());
+        Map<Long, CatalogProduct> products = catalog.lookup(quantities.keySet());
+        long subtotal = 0;
+        for (Map.Entry<Long, Integer> line : quantities.entrySet()) {
+            CatalogProduct p = products.get(line.getKey());
+            if (p != null && p.active() && p.price() != null && p.price().signum() > 0) {
+                subtotal = Math.addExact(subtotal, Math.multiplyExact(toCents(p.price()), line.getValue()));
+            }
+        }
+        DiscountService.Applied applied = discounts.apply(request.code(), subtotal, request.email(), username);
+        return new DiscountCheckResponse(applied.code(), applied.label(), fromCents(subtotal),
+                fromCents(applied.discountCents()));
+    }
 
+    private static Map<Long, Integer> quantities(List<CartItem> items) {
         Map<Long, Integer> quantities = new LinkedHashMap<>();
-        request.items().forEach(i -> quantities.merge(i.productId(), i.quantity(), Integer::sum));
+        items.forEach(i -> quantities.merge(i.productId(), i.quantity(), Integer::sum));
         quantities.forEach((id, qty) -> {
             if (qty > 10) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "At most 10 of each product can be ordered.");
             }
         });
+        return quantities;
+    }
 
+    /** Builds an unsaved order priced from the catalog, after checking every item can be sold. */
+    private CustomerOrder priceOrder(CreatePaymentIntentRequest request, String username) {
+        ShippingOption shipping = ShippingOption.fromId(request.shippingOption())
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Unknown delivery option."));
+
+        Map<Long, Integer> quantities = quantities(request.items());
         Map<Long, CatalogProduct> products = catalog.lookup(quantities.keySet());
         Map<String, String> problems = new LinkedHashMap<>();
         quantities.forEach((id, qty) -> {
@@ -228,8 +258,15 @@ public class OrderService {
             subtotal = Math.addExact(subtotal, item.getLineTotalCents());
         }
         order.setSubtotalCents(subtotal);
+        long discount = 0;
+        if (DiscountService.normalize(request.discountCode()) != null) {
+            DiscountService.Applied applied = discounts.apply(request.discountCode(), subtotal,
+                    order.getCustomerEmail(), username);
+            order.setDiscount(applied.code(), applied.discountCents());
+            discount = applied.discountCents();
+        }
         order.setDeliveryChargeCents(shipping.chargeCents());
-        order.setTotalCents(Math.addExact(subtotal, shipping.chargeCents()));
+        order.setTotalCents(Math.addExact(subtotal - discount, shipping.chargeCents()));
         return order;
     }
 

@@ -18,7 +18,10 @@ import { addToBag, MAX_PER_PRODUCT, selectBagItems } from '../app/bagSlice';
 import EmptyState from '../components/EmptyState';
 import PriceTag from '../components/PriceTag';
 import ProductImage from '../components/ProductImage';
+import ProductReviews from '../components/ProductReviews';
 import ProductShelf from '../components/ProductShelf';
+import StarRating from '../components/StarRating';
+import WishlistButton from '../components/WishlistButton';
 import { clearRecentlyViewed, productViewed } from '../app/recentlyViewedSlice';
 import { useBoughtTogether, useRecentlyViewed } from '../hooks/useRecommendations';
 import { palette } from '../theme';
@@ -62,6 +65,11 @@ export default function ProductPage() {
   if (error) return <Container sx={{ py: 5 }}><Alert severity="error">{errorMessage(error)}</Alert></Container>;
 
   const maxQty = Math.max(0, Math.min(MAX_PER_PRODUCT, product.stock) - inBag);
+  // the shape the saved list holds (a product card)
+  const wishlistCard = {
+    id: product.id, name: product.name, price: product.price, imageUrl: product.images[0] ?? null, brand: product.brand.name,
+    stock: product.stock, inStock: product.inStock, rating: product.rating, reviewCount: product.reviewCount,
+  };
   const images = product.images.length ? product.images : [null];
 
   const add = () => {
@@ -101,6 +109,11 @@ export default function ProductPage() {
             {product.brand.name}
           </Link>
           <Typography variant="h1" sx={{ mt: 0.5, fontSize: { xs: '2rem', md: '2.5rem' } }}>{product.name}</Typography>
+          {product.reviewCount > 0 && (
+            <Link href="#reviews" underline="hover" sx={{ display: 'inline-block', mt: 1, color: 'text.secondary' }}>
+              <StarRating rating={product.rating} count={product.reviewCount} />
+            </Link>
+          )}
           <Box sx={{ my: 3 }}><PriceTag price={product.price} size="large" /></Box>
 
           {product.inStock ? (
@@ -120,6 +133,13 @@ export default function ProductPage() {
               <Button variant="contained" size="large" onClick={add} disabled={maxQty === 0} sx={{ flex: 1, minWidth: 200 }}>
                 Add to bag
               </Button>
+              <WishlistButton product={wishlistCard} variant="outlined" />
+            </Box>
+          )}
+          {!product.inStock && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+              <WishlistButton product={wishlistCard} variant="outlined" />
+              <Typography variant="body2" sx={{ color: 'text.secondary' }}>Save it to find it again when it is back.</Typography>
             </Box>
           )}
           {product.inStock && maxQty === 0 && inBag > 0 && (
@@ -136,6 +156,8 @@ export default function ProductPage() {
           )}
         </Box>
       </Box>
+
+      <ProductReviews productId={product.id} />
 
       <ProductShelf title="Customers also bought" products={alsoBought.products} />
       <ProductShelf title="You may also like"

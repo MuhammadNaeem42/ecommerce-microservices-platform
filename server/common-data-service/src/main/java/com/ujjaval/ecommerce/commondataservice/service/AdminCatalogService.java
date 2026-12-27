@@ -32,16 +32,20 @@ public class AdminCatalogService {
     private final CategoryRepository categories;
     private final BrandRepository brands;
     private final BannerRepository banners;
+    private final ReviewRepository reviews;
+    private final WishlistRepository wishlist;
     private final CatalogCache cache;
 
     public AdminCatalogService(ProductRepository products, DepartmentRepository departments,
                                CategoryRepository categories, BrandRepository brands, BannerRepository banners,
-                               CatalogCache cache) {
+                               ReviewRepository reviews, WishlistRepository wishlist, CatalogCache cache) {
         this.products = products;
         this.departments = departments;
         this.categories = categories;
         this.brands = brands;
         this.banners = banners;
+        this.reviews = reviews;
+        this.wishlist = wishlist;
         this.cache = cache;
     }
 
@@ -125,12 +129,15 @@ public class AdminCatalogService {
 
     /**
      * Deletes the product. Orders keep their own copy of name, price and image, so order history is not
-     * affected. Use "active = false" instead to hide a product but keep it for later.
+     * affected. Its reviews and the customers' saved entries go with it. Use "active = false" instead to hide a
+     * product but keep it (and its reviews) for later.
      */
     public void deleteProduct(Long id) {
         if (!products.existsById(id)) {
             throw productNotFound();
         }
+        reviews.deleteByProduct(id);
+        wishlist.deleteByProduct(id);
         products.deleteById(id);
         cache.invalidate();
     }
