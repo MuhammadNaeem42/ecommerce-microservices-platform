@@ -2,8 +2,8 @@
 
 An online clothing store built as Spring Boot microservices with a React front end and a full admin panel.
 The store starts empty: admins create departments, categories, brands and products (with uploaded photos),
-set prices and stock, and arrange the home page. Customers browse, filter and search the catalog, keep a
-bag, save products for later, sign in with a password or with Google, and pay by card through Stripe or in
+set prices, sizes, colours and stock, and arrange the home page. Customers browse, filter (by size and
+colour too) and search the catalog, keep a bag, save products for later, sign in with a password or with Google, and pay by card through Stripe or in
 cash on delivery, with discount codes. They get recommendations from real orders and from what they viewed,
 can cancel an order until it is being prepared, and can rate and review what was delivered to them. Admins
 ship, refund and cancel orders, record cash payments, create discount codes, moderate reviews, manage user
@@ -63,8 +63,8 @@ and nginx blocks `/internal/` paths from outside.
 
 ### Checkout and stock
 
-1. The browser sends the bag (product ids and quantities), the delivery address and the delivery option. It
-   never sends a price.
+1. The browser sends the bag (product ids, the chosen colour/size and quantities), the delivery address and the
+   delivery option. It never sends a price.
 2. The payment service reads prices and stock from the catalog, stores a pending order and creates a Stripe
    PaymentIntent for the server-computed total.
 3. Stripe Elements confirms the card with Stripe; card numbers never reach these servers.
@@ -98,6 +98,22 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   the shopper viewed, ordered or has in the bag. The most recently viewed product counts most. Out-of-stock
   and hidden products are never suggested.
 - **Recently viewed**: kept in the browser only (last 20 products), with a button to clear it.
+
+### Sizes and colours
+
+- In the admin product form, **Sizes and colours** holds one row per colour and/or size, each with its own
+  stock (**Add sizes XS–XL** fills in the usual sizes). The product's stock is then the total of the rows.
+  Spelling is tidied on save (`m` → `M`, `navy BLUE` → `Navy blue`), the same colour and size cannot be listed
+  twice, and if one row has a colour every row needs one (the same for sizes). Products without rows are sold
+  as one item, as before.
+- Shoppers choose a colour and size on the product page; sizes sold out in the chosen colour stay visible but
+  cannot be picked. Each size is its own line in the bag, and orders keep the colour and size, so the admin
+  sees what to pack.
+- Stock is taken from the chosen size and from the product's total in one step (all or nothing, idempotent
+  per order). If an admin removes a size while an order holds it, cancelling that order takes back the sale
+  without inventing stock.
+- The product list has **Size** and **Colour** filters. They count only what is in stock, and together they
+  mean "black in M", not "black, or anything in M".
 
 ### Saved items, reviews and discount codes
 
@@ -200,7 +216,7 @@ cd client && npm test && npm run lint
 They cover, among other things: server-side pricing, declined cards followed by a retry, automatic refunds
 when stock runs out after payment, partial and full refunds, idempotent stock reservation and release, admin
 access rules, image upload validation, BCrypt with the upgrade of legacy MD5 hashes, Google sign-in, the
-bag's stock and price syncing, safe redirects after sign-in, verified-buyer reviews and moderation, saved
+bag's stock and price syncing, stock per size and colour, safe redirects after sign-in, verified-buyer reviews and moderation, saved
 items, discount code limits and holds, and the retries between services (order events, ratings, product
 deletions).
 
@@ -211,8 +227,8 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
 - **Auth** `GET /api/auth/auth/config`, `POST /api/auth/auth/signup`, `POST /api/auth/auth/login`,
   `POST /api/auth/auth/google`, `GET /api/auth/auth/me`; admin: `GET /api/auth/admin/users`,
   `GET /api/auth/admin/users/stats`, `PATCH /api/auth/admin/users/{id}`
-- **Catalog** `GET /api/catalog/home`, `/navigation`, `/products`, `/products/{id}`, `/products/lookup?ids=`,
-  `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`;
+- **Catalog** `GET /api/catalog/home`, `/navigation`, `/products` (filters `department`, `category`, `brand`,
+  `price`, `sizes`, `colors`, `q`), `/products/{id}`, `/products/lookup?ids=`, `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`;
   admin: CRUD on `/admin/departments|categories|brands|products|banners`, `GET /admin/inventory`,
   `POST /admin/uploads`
 - **Reviews** `GET /api/reviews/products/{id}/reviews`; signed in: `GET|PUT|DELETE /products/{id}/reviews/mine`;

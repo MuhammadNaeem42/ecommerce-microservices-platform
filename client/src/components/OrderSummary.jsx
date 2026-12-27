@@ -38,11 +38,14 @@ export default function OrderSummary({ order }) {
 
       <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, borderTop: 1, borderColor: 'divider' }}>
         {order.items.map((i) => (
-          <Box component="li" key={i.productId} sx={{ display: 'grid', gridTemplateColumns: '64px 1fr auto', gap: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
+          <Box component="li" key={`${i.productId}:${i.variantId ?? ''}`} sx={{ display: 'grid', gridTemplateColumns: '64px 1fr auto', gap: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
             <ProductImage src={i.imageUrl} alt="" sx={{ borderRadius: 1 }} />
             <Box>
               <Typography variant="body2" sx={{ color: 'text.secondary' }}>{i.brand}</Typography>
               <Typography sx={{ fontWeight: 600 }}>{i.productName}</Typography>
+              {(i.color || i.size) && (
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{[i.color, i.size].filter(Boolean).join(', ')}</Typography>
+              )}
               <Typography variant="body2" sx={{ color: 'text.secondary' }}>{i.quantity} × {money(i.unitPrice, order.currency)}</Typography>
             </Box>
             <Typography sx={{ fontWeight: 600 }}>{money(i.lineTotal, order.currency)}</Typography>

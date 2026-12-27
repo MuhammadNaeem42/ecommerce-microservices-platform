@@ -17,7 +17,8 @@ final class OrderViews {
     static OrderView view(CustomerOrder o, List<OrderRefund> refunds) {
         List<ItemView> items = o.getItems().stream()
                 .map(i -> new ItemView(i.getProductId(), i.getProductName(), i.getBrand(), i.getImageUrl(),
-                        fromCents(i.getUnitPriceCents()), i.getQuantity(), fromCents(i.getLineTotalCents())))
+                        fromCents(i.getUnitPriceCents()), i.getQuantity(), fromCents(i.getLineTotalCents()),
+                        i.getVariantId(), i.getColor(), i.getSize()))
                 .toList();
         CardView card = o.getCardLast4() == null ? null
                 : new CardView(o.getCardBrand(), o.getCardLast4(), o.getCardExpMonth(), o.getCardExpYear());

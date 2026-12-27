@@ -19,17 +19,21 @@ public class StockReservation {
     @Embeddable
     public static class Line {
         private Long productId;
+        /** The colour/size taken from, or null for a product without variants. */
+        private Long variantId;
         private int quantity;
 
         protected Line() {
         }
 
-        public Line(Long productId, int quantity) {
+        public Line(Long productId, Long variantId, int quantity) {
             this.productId = productId;
+            this.variantId = variantId;
             this.quantity = quantity;
         }
 
         public Long getProductId() { return productId; }
+        public Long getVariantId() { return variantId; }
         public int getQuantity() { return quantity; }
     }
 

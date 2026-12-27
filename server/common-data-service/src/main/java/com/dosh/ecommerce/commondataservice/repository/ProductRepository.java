@@ -76,6 +76,21 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
             """)
     int returnStock(@Param("id") Long id, @Param("quantity") int quantity);
 
+    /**
+     * Locks the product's row until the transaction ends. Stock changes lock a product's row before its variants'
+     * rows (variants in id order, products in id order), so checkouts, cancellations and admin edits never deadlock.
+     */
+    @Query(value = "select id from catalog_product where id = :id for update", nativeQuery = true)
+    Optional<Long> lockRow(@Param("id") Long id);
+
+    /** Takes back a sale without returning stock (the variant it came from was deleted). */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Product p set p.soldCount = case when p.soldCount >= :quantity then p.soldCount - :quantity else 0 end
+            where p.id = :id
+            """)
+    int unsell(@Param("id") Long id, @Param("quantity") int quantity);
+
     /** [departmentId, id, name, slug, count] for active products, grouped by department and category. */
     @Query("""
             select d.id, c.id, c.name, c.slug, count(p) from Product p join p.department d join p.category c

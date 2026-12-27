@@ -12,9 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
-import java.util.Locale;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Supplier;
 import java.util.function.ToLongFunction;
 
@@ -91,8 +89,7 @@ public class AdminCatalogService {
     @Transactional(readOnly = true)
     public PageResponse<AdminProductRow> listProducts(String q, Boolean active, Integer maxStock, int page, int size) {
         // includeInactive = true: the admin list shows hidden products too.
-        Specification<Product> spec = new ProductFilter(Set.of(), Set.of(), Set.of(), Set.of(),
-                q == null ? "" : q.trim(), true).specification();
+        Specification<Product> spec = ProductFilter.adminSearch(q).specification();
         if (active != null) {
             spec = spec.and((root, cq, cb) -> cb.equal(root.get("active"), active));
         }
@@ -113,14 +110,17 @@ public class AdminCatalogService {
     public AdminProductDetail createProduct(ProductRequest request) {
         Product product = new Product();
         apply(product, request);
-        products.save(product);
+        products.saveAndFlush(product);
         cache.invalidate();
         return detail(product);
     }
 
     public AdminProductDetail updateProduct(Long id, ProductRequest request) {
+        // lock first (see ProductRepository.lockRow), so the stock read below is current and no sale lands meanwhile
+        products.lockRow(id).orElseThrow(this::productNotFound);
         Product product = products.findDetailedById(id).orElseThrow(this::productNotFound);
         apply(product, request);
+        products.flush(); // new colours and sizes get their ids, which the form needs for the next save
         cache.invalidate();
         return detail(product);
     }
@@ -202,9 +202,70 @@ public class AdminCatalogService {
         product.setCategory(categories.findById(r.categoryId())
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected category no longer exists.")));
         product.setPrice(r.price());
-        product.setStock(r.stock());
         product.setImages(r.images().stream().map(String::trim).toList());
         product.setActive(r.active());
+        applyVariants(product, r);
+    }
+
+    /**
+     * Colours and sizes. Existing variants are matched by id, so their sales history and any stock held for
+     * orders stay attached; variants left out are removed. With variants, the product's stock is their total.
+     */
+    private void applyVariants(Product product, ProductRequest r) {
+        if (r.variants().isEmpty()) {
+            product.getVariants().clear();
+            product.setStock(r.stock());
+            return;
+        }
+        Map<String, String> problems = new LinkedHashMap<>();
+        Set<String> seen = new HashSet<>();
+        boolean anyColor = false;
+        boolean anySize = false;
+        for (int i = 0; i < r.variants().size(); i++) {
+            VariantRequest v = r.variants().get(i);
+            String color = VariantNames.color(v.color());
+            String size = VariantNames.size(v.size());
+            anyColor |= color != null;
+            anySize |= size != null;
+            if (color == null && size == null) {
+                problems.put("variants[" + i + "]", "Enter a colour, a size or both");
+            } else if (!seen.add((color == null ? "" : color.toLowerCase(Locale.ROOT)) + "|"
+                    + (size == null ? "" : size.toLowerCase(Locale.ROOT)))) {
+                problems.put("variants[" + i + "]", "This colour and size is listed twice");
+            }
+        }
+        // every row needs a colour if any row has one, and the same for sizes, so shoppers can always choose
+        for (int i = 0; i < r.variants().size() && problems.isEmpty(); i++) {
+            VariantRequest v = r.variants().get(i);
+            if (anyColor && VariantNames.color(v.color()) == null) {
+                problems.put("variants[" + i + "]", "Enter a colour, as the other rows have one");
+            } else if (anySize && VariantNames.size(v.size()) == null) {
+                problems.put("variants[" + i + "]", "Enter a size, as the other rows have one");
+            }
+        }
+        if (!problems.isEmpty()) {
+            problems.put("variants", problems.values().iterator().next());
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Check the sizes and colours.", problems);
+        }
+
+        Map<Long, ProductVariant> existing = new HashMap<>();
+        product.getVariants().forEach(v -> existing.put(v.getId(), v));
+        List<ProductVariant> next = new ArrayList<>();
+        int total = 0;
+        for (int i = 0; i < r.variants().size(); i++) {
+            VariantRequest v = r.variants().get(i);
+            ProductVariant variant = v.id() != null && existing.containsKey(v.id())
+                    ? existing.get(v.id()) : new ProductVariant(product);
+            variant.setColor(VariantNames.color(v.color()));
+            variant.setSize(VariantNames.size(v.size()));
+            variant.setStock(v.stock());
+            variant.setPosition(i);
+            next.add(variant);
+            total = Math.addExact(total, v.stock());
+        }
+        product.getVariants().clear();
+        product.getVariants().addAll(next);
+        product.setStock(total);
     }
 
     private static void apply(Banner banner, BannerRequest r) {
@@ -295,7 +356,9 @@ public class AdminCatalogService {
     private static AdminProductDetail detail(Product p) {
         return new AdminProductDetail(p.getId(), p.getName(), p.getDescription(), p.getBrand().getId(),
                 p.getDepartment().getId(), p.getCategory().getId(), p.getPrice(), p.getStock(), p.getSoldCount(),
-                p.isActive(), List.copyOf(p.getImages()), p.getCreatedAt(), p.getUpdatedAt());
+                p.isActive(), List.copyOf(p.getImages()), p.getCreatedAt(), p.getUpdatedAt(),
+                p.getVariants().stream().map(v -> new AdminVariantView(v.getId(), v.getColor(), v.getSize(),
+                        v.getStock(), v.getSoldCount())).toList());
     }
 
     private static String blankToNull(String s) {

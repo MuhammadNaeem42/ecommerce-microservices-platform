@@ -30,6 +30,15 @@ public class OrderItem {
 
     private int quantity;
 
+    /** The colour/size sold, for products that come in several (copied, like the name). */
+    private Long variantId;
+
+    @Column(length = 30)
+    private String color;
+
+    @Column(length = 20)
+    private String size;
+
     public long getLineTotalCents() {
         return Math.multiplyExact(unitPriceCents, quantity);
     }
@@ -49,4 +58,15 @@ public class OrderItem {
     public void setUnitPriceCents(long unitPriceCents) { this.unitPriceCents = unitPriceCents; }
     public int getQuantity() { return quantity; }
     public void setQuantity(int quantity) { this.quantity = quantity; }
+    public Long getVariantId() { return variantId; }
+    public void setVariantId(Long variantId) { this.variantId = variantId; }
+    public String getColor() { return color; }
+    public void setColor(String color) { this.color = color; }
+    public String getSize() { return size; }
+    public void setSize(String size) { this.size = size; }
+
+    /** "Black, M", "M", "Black", or null for a product sold as one item. */
+    public String getVariantLabel() {
+        return color == null ? size : size == null ? color : color + ", " + size;
+    }
 }

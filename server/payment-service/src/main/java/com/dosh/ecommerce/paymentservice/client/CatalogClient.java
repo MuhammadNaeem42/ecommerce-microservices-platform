@@ -23,11 +23,32 @@ public class CatalogClient {
 
     private static final Logger log = LoggerFactory.getLogger(CatalogClient.class);
 
+    /** variants: the product's colours and sizes (empty when it is sold as one item). */
     public record CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
-                                 boolean active) {
+                                 boolean active, List<CatalogVariant> variants) {
+        public CatalogProduct {
+            variants = variants == null ? List.of() : List.copyOf(variants);
+        }
+
+        public CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
+                              boolean active) {
+            this(id, name, price, imageUrl, brand, stock, active, List.of());
+        }
+
+        public Optional<CatalogVariant> variant(Long variantId) {
+            return variants.stream().filter(v -> v.id().equals(variantId)).findFirst();
+        }
     }
 
-    public record StockLine(Long productId, int quantity) {
+    public record CatalogVariant(Long id, String color, String size, int stock) {
+        /** "Black, M", "M" or "Black". */
+        public String label() {
+            return color == null ? size : size == null ? color : color + ", " + size;
+        }
+    }
+
+    /** variantId: the colour/size, for products that have them. */
+    public record StockLine(Long productId, Long variantId, int quantity) {
     }
 
     public enum ReserveOutcome { RESERVED, SHORTAGE, UNAVAILABLE }

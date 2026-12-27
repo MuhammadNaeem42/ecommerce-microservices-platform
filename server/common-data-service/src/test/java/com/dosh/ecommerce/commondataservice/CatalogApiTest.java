@@ -60,7 +60,7 @@ class CatalogApiTest {
     @BeforeEach
     void clean() {
         for (String table : List.of("catalog_product_deletion", "catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
-                "catalog_product", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
+                "catalog_product_variant", "catalog_product", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
             jdbc.execute("delete from " + table);
         }
     }
@@ -71,7 +71,7 @@ class CatalogApiTest {
 
     private static String token(String username, String role, String secret) {
         return Jwts.builder().subject(username).claim("roles", List.of(role)).claim("name", "Jane D.")
-                .expiration(new Date(System.currentTimeMillis() + 60_000))
+                .expiration(new Date(System.currentTimeMillis() + 3_600_000)) // an hour: built before a possibly slow Spring start
                 .signWith(Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8))).compact();
     }
 
@@ -326,6 +326,152 @@ class CatalogApiTest {
         mvc.perform(get("/products/lookup").param("ids", a + "," + b))
                 .andExpect(jsonPath("$[?(@.id==" + a + ")].stock").value(contains(3)))
                 .andExpect(jsonPath("$[?(@.id==" + b + ")].stock").value(contains(1)));
+    }
+
+    private String productJson(String name, long brand, long dept, long cat, String variants) {
+        return """
+                {"name":"%s","description":"Real product","brandId":%d,"departmentId":%d,"categoryId":%d,
+                 "price":"30.00","stock":0,"images":["https://cdn.example.com/%d.jpg"],"active":true,"variants":%s}
+                """.formatted(name, brand, dept, cat, System.nanoTime(), variants);
+    }
+
+    private ResultActions reserve(String orderRef, String items) throws Exception {
+        return mvc.perform(post("/internal/stock/reserve").header("X-Internal-Api-Key", "internal-test-key")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"orderRef\":\"" + orderRef + "\",\"items\":" + items + "}"));
+    }
+
+    private void release(String orderRef) throws Exception {
+        mvc.perform(post("/internal/stock/release").header("X-Internal-Api-Key", "internal-test-key")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"orderRef\":\"" + orderRef + "\"}"))
+                .andExpect(jsonPath("$.status").value("RELEASED"));
+    }
+
+    @Test
+    void sizesAndColoursAreSavedTidiedAndFiltered() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Tops", false);
+        long brand = taxonomy("brands", "Acme", false);
+
+        // stock comes from the variants; spelling is tidied so filters group them
+        long tee = create("/admin/products", productJson("Cotton Tee", brand, dept, cat, """
+                [{"color":"black","size":" m ","stock":2},{"color":"BLACK","size":"l","stock":0},
+                 {"color":"navy  blue","size":"s","stock":3}]"""));
+        as(admin, get("/admin/products/" + tee))
+                .andExpect(jsonPath("$.stock").value(5))
+                .andExpect(jsonPath("$.variants[*].color").value(contains("Black", "Black", "Navy blue")))
+                .andExpect(jsonPath("$.variants[*].size").value(contains("M", "L", "S")));
+        mvc.perform(get("/products/" + tee))
+                .andExpect(jsonPath("$.stock").value(5))
+                .andExpect(jsonPath("$.variants.length()").value(3))
+                .andExpect(jsonPath("$.variants[1].inStock").value(false));
+        long jeans = create("/admin/products", productJson("Straight Jeans", brand, dept, cat, """
+                [{"size":"32","stock":1},{"size":"28","stock":4},{"size":"XS","stock":1}]"""));
+        product("Plain Scarf", brand, dept, cat, "12.00", 6, true);
+
+        // sizes in size order, only those in stock; colours by how many products have them
+        mvc.perform(get("/filters"))
+                .andExpect(jsonPath("$.sizes[*].id").value(contains("XS", "S", "M", "28", "32")))
+                .andExpect(jsonPath("$.colors[*].id").value(contains("Black", "Navy blue")));
+        mvc.perform(get("/products").param("sizes", "m")).andExpect(jsonPath("$.items[*].id").value(contains((int) tee)));
+        mvc.perform(get("/products").param("sizes", "L")).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/products").param("sizes", "xs,s")).andExpect(jsonPath("$.total").value(2));
+        // black AND size S: the tee has black and has S, but not black in S
+        mvc.perform(get("/products").param("colors", "black").param("sizes", "s"))
+                .andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/filters").param("colors", "black"))
+                .andExpect(jsonPath("$.sizes[*].id").value(contains("M")));
+        mvc.perform(get("/products/lookup").param("ids", String.valueOf(jeans)))
+                .andExpect(jsonPath("$[0].variants[*].size").value(contains("32", "28", "XS")));
+
+        // listed twice (ignoring case), or a row missing what the others have
+        as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON).content(productJson("Dup", brand, dept,
+                cat, "[{\"color\":\"Red\",\"size\":\"M\",\"stock\":1},{\"color\":\"red\",\"size\":\"m\",\"stock\":1}]")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.variants").value("This colour and size is listed twice"));
+        as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON).content(productJson("Half", brand, dept,
+                cat, "[{\"color\":\"Red\",\"size\":\"M\",\"stock\":1},{\"size\":\"L\",\"stock\":1}]")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.variants").value("Enter a colour, as the other rows have one"));
+        as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON).content(productJson("Empty", brand, dept,
+                cat, "[{\"color\":\" \",\"stock\":1}]")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.variants").value("Enter a colour, a size or both"));
+        as(admin, get("/admin/products")).andExpect(jsonPath("$.total").value(3));
+    }
+
+    @Test
+    void stockIsTakenFromTheChosenSizeAndColour() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Tops", false);
+        long brand = taxonomy("brands", "Acme", false);
+        long tee = create("/admin/products", productJson("Cotton Tee", brand, dept, cat, """
+                [{"color":"Black","size":"M","stock":2},{"color":"Black","size":"L","stock":1}]"""));
+        long scarf = product("Plain Scarf", brand, dept, cat, "12.00", 6, true);
+        String body = as(admin, get("/admin/products/" + tee)).andReturn().getResponse().getContentAsString();
+        int m = JsonPath.read(body, "$.variants[0].id");
+        int l = JsonPath.read(body, "$.variants[1].id");
+
+        // a product with sizes needs one chosen; a variant of another product is not found
+        reserve("order-x", "[{\"productId\":%d,\"quantity\":1}]".formatted(tee))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.details['" + tee + "']").value("Choose a colour or size"));
+        reserve("order-y", "[{\"productId\":%d,\"variantId\":%d,\"quantity\":1}]".formatted(scarf, m))
+                .andExpect(status().isConflict());
+
+        String order = "[{\"productId\":%d,\"variantId\":%d,\"quantity\":1},{\"productId\":%d,\"variantId\":%d,\"quantity\":1},{\"productId\":%d,\"quantity\":2}]"
+                .formatted(tee, m, tee, m, scarf);
+        for (int i = 0; i < 2; i++) { // duplicate lines merge, and a retry takes nothing twice
+            reserve("order-1", order).andExpect(status().isOk());
+        }
+        mvc.perform(get("/products/" + tee))
+                .andExpect(jsonPath("$.stock").value(1))
+                .andExpect(jsonPath("$.variants[0].stock").value(0))
+                .andExpect(jsonPath("$.variants[1].stock").value(1));
+
+        // all or nothing: M is sold out, so L and the scarf keep their stock
+        reserve("order-2", "[{\"productId\":%d,\"variantId\":%d,\"quantity\":1},{\"productId\":%d,\"variantId\":%d,\"quantity\":1},{\"productId\":%d,\"quantity\":1}]"
+                .formatted(tee, l, tee, m, scarf))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.details['" + tee + ":" + m + "']").value("Requested 1, available 0"));
+        mvc.perform(get("/products/lookup").param("ids", tee + "," + scarf))
+                .andExpect(jsonPath("$[?(@.id==" + tee + ")].stock").value(contains(1)))
+                .andExpect(jsonPath("$[?(@.id==" + scarf + ")].stock").value(contains(4)));
+
+        // editing keeps the variant (matched by id) and its sales; restocking M
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content(productJson("Cotton Tee",
+                brand, dept, cat, "[{\"id\":%d,\"color\":\"Black\",\"size\":\"M\",\"stock\":5},{\"id\":%d,\"color\":\"Black\",\"size\":\"L\",\"stock\":1}]"
+                        .formatted(m, l))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stock").value(6))
+                .andExpect(jsonPath("$.variants[0].id").value(m))
+                .andExpect(jsonPath("$.variants[0].soldCount").value(2));
+
+        release("order-1");
+        release("order-1");
+        mvc.perform(get("/products/" + tee))
+                .andExpect(jsonPath("$.stock").value(8))
+                .andExpect(jsonPath("$.variants[0].stock").value(7));
+        as(admin, get("/admin/products/" + tee)).andExpect(jsonPath("$.soldCount").value(0));
+
+        // a size removed while an order holds it: the sale is taken back, but no stock reappears
+        reserve("order-3", "[{\"productId\":%d,\"variantId\":%d,\"quantity\":1}]".formatted(tee, l))
+                .andExpect(status().isOk());
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content(productJson("Cotton Tee",
+                brand, dept, cat, "[{\"id\":%d,\"color\":\"Black\",\"size\":\"M\",\"stock\":7}]".formatted(m))))
+                .andExpect(jsonPath("$.stock").value(7));
+        release("order-3");
+        as(admin, get("/admin/products/" + tee))
+                .andExpect(jsonPath("$.stock").value(7))
+                .andExpect(jsonPath("$.soldCount").value(0));
+
+        // back to a single item: variants go and the stock field is used
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content("""
+                {"name":"Cotton Tee","description":"Real product","brandId":%d,"departmentId":%d,"categoryId":%d,
+                 "price":"30.00","stock":4,"images":["https://cdn.example.com/t.jpg"],"active":true}
+                """.formatted(brand, dept, cat)))
+                .andExpect(jsonPath("$.stock").value(4))
+                .andExpect(jsonPath("$.variants").isEmpty());
+        reserve("order-4", "[{\"productId\":%d,\"quantity\":1}]".formatted(tee)).andExpect(status().isOk());
     }
 
     @Test

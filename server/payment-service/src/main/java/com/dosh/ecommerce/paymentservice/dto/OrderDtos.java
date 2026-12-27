@@ -16,9 +16,11 @@ public final class OrderDtos {
 
     // ---- checkout ----
 
+    /** variantId: the chosen colour/size, required for products that come in several. */
     public record CartItem(@NotNull(message = "Product is missing") Long productId,
                            @NotNull @Min(value = 1, message = "Quantity must be at least 1")
-                           @Max(value = 10, message = "At most 10 of each product") Integer quantity) {
+                           @Max(value = 10, message = "At most 10 of each product") Integer quantity,
+                           Long variantId) {
     }
 
     public record ShippingAddress(
@@ -71,7 +73,7 @@ public final class OrderDtos {
     // ---- order views ----
 
     public record ItemView(Long productId, String productName, String brand, String imageUrl, BigDecimal unitPrice,
-                           int quantity, BigDecimal lineTotal) {
+                           int quantity, BigDecimal lineTotal, Long variantId, String color, String size) {
     }
 
     public record CardView(String brand, String last4, Long expMonth, Long expYear) {

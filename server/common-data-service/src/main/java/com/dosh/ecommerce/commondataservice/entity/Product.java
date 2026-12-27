@@ -1,6 +1,7 @@
 package com.dosh.ecommerce.commondataservice.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.BatchSize;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -40,7 +41,10 @@ public class Product {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal price;
 
-    /** Units available to sell. Changed only through StockService and the admin product form. */
+    /**
+     * Units available to sell. Changed only through StockService and the admin product form. For a product
+     * with variants it is the total of their stock.
+     */
     @Column(nullable = false)
     private int stock;
 
@@ -64,6 +68,12 @@ public class Product {
     @OrderColumn(name = "position")
     @Column(name = "url", length = 500, nullable = false)
     private List<String> images = new ArrayList<>();
+
+    /** Colours and sizes, each with its own stock. Empty for a product sold as one item. */
+    @OneToMany(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("position ASC, id ASC")
+    @BatchSize(size = 60)
+    private List<ProductVariant> variants = new ArrayList<>();
 
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
@@ -106,6 +116,8 @@ public class Product {
     public BigDecimal getRatingAverage() { return ratingAverage; }
     public int getRatingCount() { return ratingCount == null ? 0 : ratingCount; }
     public void setRating(BigDecimal average, int count) { this.ratingAverage = average; this.ratingCount = count; }
+    public List<ProductVariant> getVariants() { return variants; }
+    public boolean hasVariants() { return !variants.isEmpty(); }
     public List<String> getImages() { return images; }
     public void setImages(List<String> images) { this.images.clear(); this.images.addAll(images); }
     public Instant getCreatedAt() { return createdAt; }

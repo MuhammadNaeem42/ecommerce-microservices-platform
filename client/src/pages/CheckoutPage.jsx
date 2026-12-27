@@ -24,7 +24,7 @@ import {
 import { useCheckDiscountMutation } from '../api/discountsApi';
 import { errorMessage, fieldErrors } from '../api/api';
 import { selectUser } from '../app/authSlice';
-import { clearBag, selectBagItems, selectBagSubtotal } from '../app/bagSlice';
+import { clearBag, selectBagItems, selectBagSubtotal, variantLabel } from '../app/bagSlice';
 import ProductImage from '../components/ProductImage';
 import { money, US_STATES } from '../utils/format';
 import { palette } from '../theme';
@@ -134,7 +134,7 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
   const [busy, setBusy] = useState(false);
 
   // A code is priced for the items it was applied to; if the bag changes (another tab), it has to be applied again.
-  const itemsKey = items.map((i) => `${i.productId}x${i.quantity}`).join(',');
+  const itemsKey = items.map((i) => `${i.key}x${i.quantity}`).join(',');
   const [appliedCode, setAppliedCode] = useState(null);
   const discount = appliedCode?.itemsKey === itemsKey ? appliedCode : null;
   const setDiscount = (data) => setAppliedCode(data ? { ...data, itemsKey } : null);
@@ -197,7 +197,7 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
     setBusy(true);
     try {
       const request = {
-        items: items.map((i) => ({ productId: i.productId, quantity: i.quantity })),
+        items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, ...(i.variantId ? { variantId: i.variantId } : {}) })),
         shippingOption,
         shippingAddress: { ...address, addressLine2: address.addressLine2 || null },
         discountCode: discount?.code ?? null,
@@ -344,11 +344,11 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
         <Typography variant="h3" component="h2" sx={{ mb: 2 }}>Your order</Typography>
         <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, mb: 2 }}>
           {items.map((i) => (
-            <Box component="li" key={i.productId} sx={{ display: 'grid', gridTemplateColumns: '48px 1fr auto', gap: 1.5, py: 1, alignItems: 'center' }}>
+            <Box component="li" key={i.key} sx={{ display: 'grid', gridTemplateColumns: '48px 1fr auto', gap: 1.5, py: 1, alignItems: 'center' }}>
               <ProductImage src={i.imageUrl} alt="" sx={{ borderRadius: 0.5 }} />
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="body2" sx={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.name}</Typography>
-                <Typography variant="body2" sx={{ color: 'text.secondary' }}>Qty {i.quantity}</Typography>
+                <Typography variant="body2" sx={{ color: 'text.secondary' }}>{[variantLabel(i), `Qty ${i.quantity}`].filter(Boolean).join(' · ')}</Typography>
               </Box>
               <Typography variant="body2" sx={{ fontWeight: 600 }}>{money(i.price * i.quantity, config.currency)}</Typography>
             </Box>
