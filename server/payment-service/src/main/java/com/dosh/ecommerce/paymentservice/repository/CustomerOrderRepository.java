@@ -86,9 +86,10 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, Lo
     @Transactional
     @Query("""
             update CustomerOrder o set o.eventsPending = :pending, o.publishedRecoState = :reco,
-                   o.publishedDiscountState = :discount
+                   o.publishedDiscountState = :discount, o.emailed = :emailed
             where o.id = :id and o.version = :version
             """)
     int markEventsPublished(@Param("id") Long id, @Param("version") long version, @Param("pending") boolean pending,
-                            @Param("reco") String reco, @Param("discount") String discount);
+                            @Param("reco") String reco, @Param("discount") String discount,
+                            @Param("emailed") String emailed);
 }

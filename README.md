@@ -3,11 +3,12 @@
 An online clothing store built as Spring Boot microservices with a React front end and a full admin panel.
 The store starts empty: admins create departments, categories, brands and products (with uploaded photos),
 set prices, sizes, colours and stock, and arrange the home page. Customers browse, filter (by size and
-colour too) and search the catalog, keep a bag, save products for later, sign in with a password or with Google, and pay by card through Stripe or in
-cash on delivery, with discount codes. They get recommendations from real orders and from what they viewed,
-can cancel an order until it is being prepared, and can rate and review what was delivered to them. Admins
-ship, refund and cancel orders, record cash payments, create discount codes, moderate reviews, manage user
-accounts and follow sales on a dashboard.
+colour too) and search the catalog, keep a bag, save products for later, sign in with a password or with
+Google (and reset a forgotten password by email), and pay by card through Stripe or in cash on delivery, with
+discount codes. They get recommendations from real orders and from what they viewed, an email when an order
+is confirmed, shipped or cancelled, can cancel an order until it is being prepared, and can rate and review
+what was delivered to them. Admins ship, refund and cancel orders, record cash payments, create discount
+codes, moderate reviews, manage user accounts, see every email sent and follow sales on a dashboard.
 
 Nothing is faked: there is no sample catalog, and every price is read from the catalog on the server
 when an order is placed.
@@ -25,13 +26,14 @@ when an order is placed.
 | Service | Port (internal) | Own data | What it does |
 |---|---|---|---|
 | `web` (React + nginx) | 80, published as `WEB_PORT` (3000) | – | Storefront and admin panel; proxies `/api/<service>/` to the services below |
-| `authentication-service` | 7000 | MySQL `auth_db` | Sign-up, password sign-in (BCrypt), Google sign-in, JWTs, admin user management |
+| `authentication-service` | 7000 | MySQL `auth_db` | Sign-up, password sign-in (BCrypt), Google sign-in, password reset links, JWTs, admin user management |
 | `common-data-service` (catalog) | 9000 | MySQL `catalog_db`, Redis, disk volume | Catalog, filters, home page, banners, image uploads, stock reservations, similar-product suggestions |
 | `payment-service` (orders) | 9050 | MySQL `order_db` | Checkout with Stripe or cash on delivery, orders, fulfilment, refunds, cancellations, sales stats |
 | `review-service` | 9120 | MySQL `review_db` | Ratings and reviews by customers who received the product, moderation |
 | `wishlist-service` | 9110 | MySQL `wishlist_db` | Saved items of signed-in customers |
 | `discount-service` | 9130 | MySQL `discount_db` | Discount codes, their rules and uses |
 | `recommendation-service` | 9140 | MySQL `recommendation_db` | "Customers also bought", learned from placed orders |
+| `notification-service` | 9150 | MySQL `notification_db` | Customer emails (order confirmed, shipped, cancelled; password reset links), with retries and an admin log |
 | `search-suggestion-service` | 10000 | in memory | Type-ahead suggestions, rebuilt from the catalog every 10 seconds |
 | `seller-account-service` | 7500 | MySQL `seller_db`, MongoDB | Seller accounts, reviews, buyer–seller messages, notifications (API only) |
 
@@ -47,10 +49,11 @@ How they work together:
 - **Reviews → catalog**: each product's rating, for stars on cards and the **Top rated** sort.
 - **Wishlist, discounts, reviews → catalog**: product names, prices and whether a product is still for sale.
 - **Catalog → reviews, wishlist**: a deleted product's reviews and saved entries are dropped.
-- **Orders → recommendations, discounts**: what happened to each order (placed, paid, cancelled). Every
-  change to an order is marked in the same database transaction, and a job sends what changed every few
-  seconds, retrying until the other service answers (a transactional outbox). Only order references and
-  product ids leave the order service.
+- **Orders → recommendations, discounts, notifications**: what happened to each order (placed, paid, shipped,
+  cancelled). Every change to an order is marked in the same database transaction, and a job sends what
+  changed every few seconds, retrying until the other service answers (a transactional outbox). Only order
+  references and product ids go to recommendations and discounts; notifications gets what the email shows.
+- **Auth → notifications**: password reset emails.
 
 A service that is down never loses an update: ratings, product deletions and order events are kept and sent
 again until they arrive. Admin is a role, not a service: each service checks the `ADMIN` role in the token
@@ -115,6 +118,23 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
 - The product list has **Size** and **Colour** filters. They count only what is in stock, and together they
   mean "black in M", not "black, or anything in M".
 
+### Emails and forgotten passwords
+
+- Customers get an email when their order is confirmed (cash on delivery orders when placed, card orders once
+  paid), when it ships (with the carrier and tracking number, if the admin entered them) and when it is
+  cancelled (with the refund, if any). Orders placed before this version are not emailed.
+- **Forgot password?** on the sign-in page emails a link to choose a new password. A link works once, for 30
+  minutes, and asking again within a minute sends nothing new. The page answers the same whether or not the
+  email has an account, so it cannot be used to find out who shops here, and nginx limits how often an address
+  can ask. Saving the new password signs the customer in and makes older links useless.
+- Emails are kept in notification-service's database and sent by a job every few seconds. If the mail server
+  cannot be reached, they are retried for about four hours (a reset link only until it expires). Order emails
+  come through the order service's outbox, so a restart never loses one or queues it twice.
+- **Admin → Emails** lists every email with its status, shows what was sent, and can send a failed order email
+  again. The text of a reset email is deleted once it has been sent, so the link cannot be read from the log.
+- With the default settings, emails go to **Mailpit**, a test mailbox at http://localhost:8025 (open on the
+  server only) that keeps them and delivers nothing. Fill in the `SMTP_*` settings to email customers.
+
 ### Saved items, reviews and discount codes
 
 - **Saved items**: signed-in customers tap the heart on a product to keep it on their Saved page (up to 200).
@@ -168,13 +188,16 @@ can make other users admins. The dashboard lists what is left to set up before t
 | `WEB_PORT`, `PUBLIC_URL` | Port to serve on and the address people open |
 | `ADMIN_EMAILS` | Comma-separated emails that get admin rights |
 | `MYSQL_ROOT_PASSWORD`, `REDIS_PASSWORD` | Database admin credentials, used only inside the compose network |
-| `AUTH_DB_PASSWORD`, `CATALOG_DB_PASSWORD`, `ORDER_DB_PASSWORD`, `SELLER_DB_PASSWORD`, `REVIEW_DB_PASSWORD`, `WISHLIST_DB_PASSWORD`, `DISCOUNT_DB_PASSWORD`, `RECOMMENDATION_DB_PASSWORD` | One per service's database user: `openssl rand -hex 24` each (letters, digits, `-` and `_` only) |
+| `AUTH_DB_PASSWORD`, `CATALOG_DB_PASSWORD`, `ORDER_DB_PASSWORD`, `SELLER_DB_PASSWORD`, `REVIEW_DB_PASSWORD`, `WISHLIST_DB_PASSWORD`, `DISCOUNT_DB_PASSWORD`, `RECOMMENDATION_DB_PASSWORD`, `NOTIFICATION_DB_PASSWORD` | One per service's database user: `openssl rand -hex 24` each (letters, digits, `-` and `_` only) |
 | `JWT_SECRET` | Random string of 32+ characters: `openssl rand -base64 48` |
 | `JWT_EXPIRATION_HOURS` | How long a sign-in lasts (default 24) |
 | `INTERNAL_API_KEY` | Random string for service-to-service calls: `openssl rand -hex 24` |
 | `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` | [Stripe dashboard → Developers → API keys](https://dashboard.stripe.com/test/apikeys). Leave empty to run without card payments. |
 | `STRIPE_WEBHOOK_SECRET` (optional) | Signing secret of a webhook endpoint at `<PUBLIC_URL>/api/payment/payment/webhook`, or the value printed by `stripe listen --forward-to localhost:3000/api/payment/payment/webhook` |
 | `COD_ENABLED`, `COD_FEE`, `COD_MAX_ORDER_TOTAL`, `COD_MAX_OPEN_ORDERS` | Cash on delivery: on/off (default on), fee per order (default 0), largest order total (0 = no limit), unpaid cash orders per account (default 3) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS` (optional) | Your mail provider's SMTP server, for example port 587 with `SMTP_AUTH=true` and `SMTP_STARTTLS=true`. Left empty, emails go to the Mailpit test mailbox. |
+| `MAIL_FROM` | Sender address of customer emails; your mail provider must allow it |
+| `MAILPIT_PORT` | Port of the Mailpit test mailbox, opened on this computer only (default 8025) |
 | `GOOGLE_AUTH_CLIENT_ID` (optional) | [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials): OAuth client ID of type *Web application* with `PUBLIC_URL` as an authorized JavaScript origin. Without it the Google button is hidden. |
 
 In Stripe test mode, pay with card `4242 4242 4242 4242`, any future expiry date and any CVC. Card
@@ -187,7 +210,9 @@ Good to know:
   pull requests for library and image updates.
 
 - Disabling a user or removing their admin role applies to the authentication service immediately. The other
-  services trust the user's token until it expires (`JWT_EXPIRATION_HOURS`).
+  services trust the user's token until it expires (`JWT_EXPIRATION_HOURS`). The same goes for a password
+  reset: sign-ins made before it stay valid until they expire.
+- Links in emails use `PUBLIC_URL`, so set it to the address customers open.
 - Product images are stored in the `catalog-uploads` volume and served by the catalog service. Back it up
   together with the MySQL volume.
 
@@ -216,16 +241,18 @@ cd client && npm test && npm run lint
 They cover, among other things: server-side pricing, declined cards followed by a retry, automatic refunds
 when stock runs out after payment, partial and full refunds, idempotent stock reservation and release, admin
 access rules, image upload validation, BCrypt with the upgrade of legacy MD5 hashes, Google sign-in, the
-bag's stock and price syncing, stock per size and colour, safe redirects after sign-in, verified-buyer reviews and moderation, saved
-items, discount code limits and holds, and the retries between services (order events, ratings, product
-deletions).
+bag's stock and price syncing, stock per size and colour, safe redirects after sign-in, password reset links
+(single use, expiry, no hint whether an email has an account), order emails and their retries, verified-buyer
+reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
+events, ratings, product deletions).
 
 ## API overview
 
 Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
 
 - **Auth** `GET /api/auth/auth/config`, `POST /api/auth/auth/signup`, `POST /api/auth/auth/login`,
-  `POST /api/auth/auth/google`, `GET /api/auth/auth/me`; admin: `GET /api/auth/admin/users`,
+  `POST /api/auth/auth/google`, `GET /api/auth/auth/me`, `POST /api/auth/auth/password/forgot`,
+  `POST /api/auth/auth/password/reset`; admin: `GET /api/auth/admin/users`,
   `GET /api/auth/admin/users/stats`, `PATCH /api/auth/admin/users/{id}`
 - **Catalog** `GET /api/catalog/home`, `/navigation`, `/products` (filters `department`, `category`, `brand`,
   `price`, `sizes`, `colors`, `q`), `/products/{id}`, `/products/lookup?ids=`, `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`;
@@ -236,6 +263,8 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
 - **Saved items** (signed in) `GET /api/wishlist/items`, `PUT|DELETE /items/{productId}`
 - **Discounts** `POST /api/discounts/check`; admin: `GET|POST /admin/discounts`, `PUT|DELETE /admin/discounts/{id}`
 - **Recommendations** `GET /api/recommendations/bought-together?productIds=&limit=`
+- **Emails** admin: `GET /api/notifications/admin/emails` (`status`, `q`), `GET /admin/emails/summary`,
+  `GET /admin/emails/{id}`, `POST /admin/emails/{id}/retry`
 - **Search** `GET /api/search/suggestions?q=`
 - **Payment** `GET /api/payment/payment/config`, `POST /api/payment/payment/intent`,
   `POST /api/payment/payment/confirm`, `POST /api/payment/payment/cash-on-delivery`,

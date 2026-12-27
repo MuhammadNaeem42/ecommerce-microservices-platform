@@ -1,0 +1,31 @@
+package com.dosh.ecommerce.notificationservice.web;
+
+import com.dosh.ecommerce.notificationservice.dto.NotificationDtos.*;
+import com.dosh.ecommerce.notificationservice.service.EmailOutbox;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+
+/** Emails asked for by the other services (internal key only). */
+@RestController
+@RequestMapping("/internal/emails")
+public class InternalEmailController {
+
+    private final EmailOutbox outbox;
+
+    public InternalEmailController(EmailOutbox outbox) {
+        this.outbox = outbox;
+    }
+
+    @PostMapping("/order")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public EmailQueued order(@Valid @RequestBody OrderEmailRequest request) {
+        return outbox.queueOrderEmail(request);
+    }
+
+    @PostMapping("/password-reset")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public EmailQueued passwordReset(@Valid @RequestBody PasswordResetEmailRequest request) {
+        return outbox.queuePasswordReset(request);
+    }
+}

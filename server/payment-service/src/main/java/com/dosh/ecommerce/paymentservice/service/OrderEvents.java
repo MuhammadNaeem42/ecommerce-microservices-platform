@@ -1,6 +1,7 @@
 package com.dosh.ecommerce.paymentservice.service;
 
 import com.dosh.ecommerce.paymentservice.client.DiscountClient;
+import com.dosh.ecommerce.paymentservice.client.NotificationClient;
 import com.dosh.ecommerce.paymentservice.client.RecommendationClient;
 import com.dosh.ecommerce.paymentservice.entity.CustomerOrder;
 import com.dosh.ecommerce.paymentservice.entity.FulfillmentStatus;
@@ -18,7 +19,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Tells discount-service and recommendation-service what happened to orders (a transactional outbox).
+ * Tells discount-service, recommendation-service and notification-service (customer emails) what happened to
+ * orders (a transactional outbox).
  * Every change to an order marks it pending in the same transaction; this job then works out what the other
  * services should know, sends only what changed, and clears the mark. A service that is down is simply asked
  * again on the next run, so nothing is lost and nothing is sent twice in a way that matters.
@@ -42,12 +44,14 @@ public class OrderEvents {
     private final CustomerOrderRepository orders;
     private final DiscountClient discounts;
     private final RecommendationClient recommendations;
+    private final NotificationClient notifications;
 
     public OrderEvents(CustomerOrderRepository orders, DiscountClient discounts,
-                       RecommendationClient recommendations) {
+                       RecommendationClient recommendations, NotificationClient notifications) {
         this.orders = orders;
         this.discounts = discounts;
         this.recommendations = recommendations;
+        this.notifications = notifications;
     }
 
     @Scheduled(fixedDelayString = "${order-events.interval-ms:10000}", initialDelay = 15000)
@@ -97,7 +101,23 @@ public class OrderEvents {
             }
         }
 
+        String emailed = order.getEmailed();
+        if (emailed != null) { // null: an order from before emails existed
+            Set<String> sent = OrderEmails.parse(emailed);
+            for (String event : OrderEmails.wanted(order, sent)) {
+                if (sent.contains(event)) {
+                    continue;
+                }
+                if (!notifications.orderEmail(OrderEmails.email(order, event))) {
+                    done = false;
+                    break; // keep the order of emails: the next ones wait for this one
+                }
+                sent.add(event);
+            }
+            emailed = String.join(",", sent);
+        }
+
         // only if nobody changed the order meanwhile; otherwise it is looked at again on the next run
-        orders.markEventsPublished(order.getId(), order.getVersion(), !done, reco, discount);
+        orders.markEventsPublished(order.getId(), order.getVersion(), !done, reco, discount, emailed);
     }
 }

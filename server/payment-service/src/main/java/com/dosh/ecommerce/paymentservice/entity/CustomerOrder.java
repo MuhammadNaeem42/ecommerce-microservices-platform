@@ -115,6 +115,12 @@ public class CustomerOrder {
     /** What discount-service last knew of the code's use: HELD, CONFIRMED, RELEASED, or null. */
     @Column(length = 10)
     private String publishedDiscountState;
+    /**
+     * Emails handed to notification-service so far, e.g. "PLACED,SHIPPED". Null for orders from before emails
+     * existed: those are never emailed, so nobody gets a confirmation for an old order.
+     */
+    @Column(length = 40)
+    private String emailed;
 
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     @OrderBy("id")
@@ -131,6 +137,9 @@ public class CustomerOrder {
     void onCreate() {
         createdAt = updatedAt = Instant.now();
         eventsPending = true;
+        if (emailed == null) {
+            emailed = "";
+        }
         if (fulfillmentStatus == null) {
             fulfillmentStatus = FulfillmentStatus.UNFULFILLED;
         }
@@ -236,6 +245,7 @@ public class CustomerOrder {
     public boolean isEventsPending() { return eventsPending == null || eventsPending; }
     public String getPublishedRecoState() { return publishedRecoState; }
     public String getPublishedDiscountState() { return publishedDiscountState; }
+    public String getEmailed() { return emailed; }
     public void setPublishedDiscountState(String state) { this.publishedDiscountState = state; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

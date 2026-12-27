@@ -8,6 +8,8 @@ import com.dosh.ecommerce.paymentservice.client.CatalogClient.StockLine;
 import com.dosh.ecommerce.paymentservice.client.CatalogClient.ReserveOutcome;
 import com.dosh.ecommerce.paymentservice.client.DiscountClient;
 import com.dosh.ecommerce.paymentservice.client.DiscountClient.Quote;
+import com.dosh.ecommerce.paymentservice.client.NotificationClient;
+import com.dosh.ecommerce.paymentservice.client.NotificationClient.OrderEmail;
 import com.dosh.ecommerce.paymentservice.client.RecommendationClient;
 import com.dosh.ecommerce.paymentservice.exception.ApiException;
 import com.dosh.ecommerce.paymentservice.entity.CustomerOrder;
@@ -68,6 +70,7 @@ class PaymentFlowTest {
     @MockitoBean private CatalogClient catalog;
     @MockitoBean private DiscountClient discounts;
     @MockitoBean private RecommendationClient recommendations;
+    @MockitoBean private NotificationClient notifications;
 
     private final AtomicLong refundIds = new AtomicLong();
 
@@ -89,6 +92,7 @@ class PaymentFlowTest {
         when(catalog.release(anyString())).thenReturn(true);
         when(recommendations.orderPlaced(anyString(), anyList(), any())).thenReturn(true);
         when(recommendations.orderWithdrawn(anyString())).thenReturn(true);
+        when(notifications.orderEmail(any())).thenReturn(true);
         when(discounts.confirm(anyString())).thenReturn(true);
         when(discounts.release(anyString())).thenReturn(true);
         when(gateway.createPaymentIntent(any())).thenAnswer(inv -> {
@@ -603,6 +607,58 @@ class PaymentFlowTest {
         jdbc.update("update customer_order set events_pending = null, published_reco_state = null where id = ?", card);
         orderEvents.publishPending();
         verify(recommendations, times(2)).orderPlaced(eq("order-" + card), anyList(), any());
+    }
+
+    /** The emails handed to notification-service so far, as "order-N:EVENT". */
+    private List<String> emailKeys() {
+        ArgumentCaptor<OrderEmail> sent = ArgumentCaptor.forClass(OrderEmail.class);
+        verify(notifications, atLeast(0)).orderEmail(sent.capture());
+        return sent.getAllValues().stream().map(OrderEmail::key).toList();
+    }
+
+    @Test
+    void customersAreEmailedWhenOrdersArePlacedShippedAndCancelled() throws Exception {
+        String jane = token("jane", "USER");
+        String admin = token("boss", "ADMIN");
+        long unpaid = checkout(null, "[{\"productId\":1,\"quantity\":1}]", "STANDARD");
+        long cash = cashOrder(jane, "[{\"productId\":5,\"variantId\":51,\"quantity\":1},{\"productId\":4,\"quantity\":1}]");
+        long cancelledFast = cashOrder(jane, "[{\"productId\":4,\"quantity\":1}]");
+        as(jane, post("/orders/" + cancelledFast + "/cancel")).andExpect(status().isOk());
+
+        orderEvents.publishPending();
+        // the unpaid card checkout gets nothing; the order cancelled before its confirmation gets only the cancellation
+        assertThat(emailKeys()).containsExactlyInAnyOrder("order-" + cash + ":PLACED", "order-" + cancelledFast + ":CANCELLED");
+        ArgumentCaptor<OrderEmail> sent = ArgumentCaptor.forClass(OrderEmail.class);
+        verify(notifications, atLeastOnce()).orderEmail(sent.capture());
+        OrderEmail placed = sent.getAllValues().stream().filter(e -> e.key().endsWith(cash + ":PLACED")).findFirst().orElseThrow();
+        assertThat(placed.to()).isEqualTo("jane@example.com");
+        assertThat(placed.order().signedIn()).isTrue();
+        assertThat(placed.order().paymentMethod()).isEqualTo("CASH_ON_DELIVERY");
+        assertThat(placed.order().items().getFirst().option()).isEqualTo("Black, M");
+        assertThat(placed.order().total()).isEqualByComparingTo("37.50"); // 20 + 15, free delivery, 2.50 cash fee
+        assertThat(placed.order().address().city()).isEqualTo("Austin");
+
+        // shipped: one email with the tracking number; a notification-service outage is retried
+        when(notifications.orderEmail(argThat(e -> e != null && e.key().endsWith(":SHIPPED")))).thenReturn(false);
+        as(admin, patch("/admin/orders/" + cash + "/fulfillment").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"SHIPPED\",\"carrier\":\"UPS\",\"trackingNumber\":\"1Z999\"}"))
+                .andExpect(status().isOk());
+        orderEvents.publishPending();
+        assertThat(orders.findById(cash).orElseThrow().isEventsPending()).isTrue();
+        assertThat(orders.findById(cash).orElseThrow().getEmailed()).isEqualTo("PLACED");
+        when(notifications.orderEmail(any())).thenReturn(true);
+        orderEvents.publishPending();
+        assertThat(orders.findById(cash).orElseThrow().getEmailed()).isEqualTo("PLACED,SHIPPED");
+        orderEvents.publishPending();
+        assertThat(emailKeys().stream().filter(k -> k.equals("order-" + cash + ":SHIPPED")).count()).isEqualTo(2); // one failed try, one sent
+        verify(notifications, never()).orderEmail(argThat(e -> e != null && e.key().startsWith("order-" + unpaid + ":")));
+
+        // orders from before emails existed are never emailed, even when they change
+        jdbc.update("update customer_order set emailed = null where id = ?", cash);
+        as(admin, post("/admin/orders/" + cash + "/cancel").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk());
+        orderEvents.publishPending();
+        verify(notifications, never()).orderEmail(argThat(e -> e != null && e.key().equals("order-" + cash + ":CANCELLED")));
     }
 
     private static String order(String items, String shipping, String code) {

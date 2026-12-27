@@ -1,5 +1,8 @@
-import { Outlet, ScrollRestoration } from 'react-router';
+import { useState } from 'react';
+import { Outlet, ScrollRestoration, useLocation } from 'react-router';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Snackbar from '@mui/material/Snackbar';
 import Container from '@mui/material/Container';
 import Typography from '@mui/material/Typography';
 import Header from './Header';
@@ -17,6 +20,20 @@ function paymentNote(config) {
   return '';
 }
 
+/** A one-off message a page passes along when it navigates here: navigate(to, { state: { notice } }). */
+function RouteNotice() {
+  const location = useLocation();
+  const [closedFor, setClosedFor] = useState(null);
+  const notice = typeof location.state?.notice === 'string' ? location.state.notice : '';
+  const close = (_event, reason) => { if (reason !== 'clickaway') setClosedFor(location.key); };
+  return (
+    <Snackbar open={Boolean(notice) && closedFor !== location.key} autoHideDuration={6000} onClose={close}
+      anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}>
+      <Alert severity="success" variant="filled" onClose={close} sx={{ width: '100%' }}>{notice}</Alert>
+    </Snackbar>
+  );
+}
+
 export default function StoreLayout() {
   const { data: config } = useGetPaymentConfigQuery();
   return (
@@ -32,6 +49,7 @@ export default function StoreLayout() {
           </Typography>
         </Container>
       </Box>
+      <RouteNotice />
       <ScrollRestoration />
     </Box>
   );

@@ -1,0 +1,202 @@
+package com.dosh.ecommerce.notificationservice;
+
+import com.dosh.ecommerce.notificationservice.entity.EmailMessage;
+import com.dosh.ecommerce.notificationservice.entity.EmailStatus;
+import com.dosh.ecommerce.notificationservice.mail.MailTransport;
+import com.dosh.ecommerce.notificationservice.repository.EmailMessageRepository;
+import com.dosh.ecommerce.notificationservice.service.EmailOutbox;
+import com.jayway.jsonpath.JsonPath;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class NotificationApiTest {
+
+    private static final String SECRET = "unit-test-secret-unit-test-secret";
+
+    @Autowired private MockMvc mvc;
+    @Autowired private EmailMessageRepository emails;
+    @Autowired private EmailOutbox outbox;
+    @MockitoBean private MailTransport transport;
+
+    @BeforeEach
+    void setUp() {
+        emails.deleteAll();
+        reset(transport);
+        when(transport.isConfigured()).thenReturn(true);
+        when(transport.from()).thenReturn("shop@example.test");
+    }
+
+    private static String token(String role) {
+        return Jwts.builder().subject("boss").claim("roles", List.of(role))
+                .expiration(new Date(System.currentTimeMillis() + 3_600_000))
+                .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
+    }
+
+    private ResultActions internal(String path, String json) throws Exception {
+        return mvc.perform(post(path).header("X-Internal-Api-Key", "internal-test-key")
+                .contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private static String orderEmail(String key, String event, String extra) {
+        return """
+                {"key":"%s","to":"Jane@Example.com","event":"%s","order":{"orderId":12,"firstName":"Jane <b>","lastName":"Doe",
+                 "signedIn":true,"paymentMethod":"CASH_ON_DELIVERY",
+                 "items":[{"name":"Linen dress","brand":"Acme","option":"Black, M","quantity":2,"unitPrice":20.00,"lineTotal":40.00}],
+                 "subtotal":40.00,"discountCode":"SAVE5","discount":5.00,"deliveryType":"Standard delivery","deliveryCharge":5.00,
+                 "paymentFee":2.50,"total":42.50,"refunded":0,"currency":"usd",
+                 "address":{"line1":"1 Main St","city":"Austin","state":"TX","zip":"73301"}%s}}
+                """.formatted(key, event, extra);
+    }
+
+    @Test
+    void orderEmailsAreQueuedOnceRenderedAndSent() throws Exception {
+        mvc.perform(post("/internal/emails/order").contentType(MediaType.APPLICATION_JSON).content(orderEmail("order-12:PLACED", "PLACED", "")))
+                .andExpect(status().isUnauthorized());
+
+        String first = internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", ""))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.duplicate").value(false))
+                .andReturn().getResponse().getContentAsString();
+        // the caller retried: same email, not a second one
+        internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", ""))
+                .andExpect(jsonPath("$.duplicate").value(true))
+                .andExpect(jsonPath("$.id").value((Integer) JsonPath.read(first, "$.id")));
+        assertThat(emails.count()).isEqualTo(1);
+
+        EmailMessage m = emails.findAll().getFirst();
+        assertThat(m.getRecipient()).isEqualTo("jane@example.com");
+        assertThat(m.getSubject()).isEqualTo("Your order #12 is confirmed");
+        assertThat(m.getTextBody())
+                .contains("Hi Jane <b>,", "You pay $42.50 in cash when it arrives.", "2 × Linen dress (Black, M)  $40.00",
+                        "Discount (SAVE5): −$5.00", "Standard delivery: $5.00", "Cash on delivery fee: $2.50", "Total: $42.50",
+                        "Austin, TX 73301", "See your order: https://shop.example.test/orders/12");
+        assertThat(m.getHtmlBody()).contains("Hi Jane &lt;b&gt;,").doesNotContain("Jane <b>");
+
+        outbox.sendDue();
+        ArgumentCaptor<EmailMessage> sent = ArgumentCaptor.forClass(EmailMessage.class);
+        verify(transport).send(sent.capture());
+        assertThat(sent.getValue().getSubject()).isEqualTo("Your order #12 is confirmed");
+        assertThat(emails.findById(m.getId()).orElseThrow().getStatus()).isEqualTo(EmailStatus.SENT);
+        outbox.sendDue();
+        verify(transport, times(1)).send(any());
+
+        internal("/internal/emails/order", orderEmail("order-12:SHIPPED", "SHIPPED", ",\"carrier\":\"UPS\",\"trackingNumber\":\"1Z999\""))
+                .andExpect(status().isAccepted());
+        internal("/internal/emails/order", orderEmail("order-12:CANCELLED", "CANCELLED", ",\"cancelReason\":\"Out of stock\""))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("order-12:SHIPPED").orElseThrow().getTextBody())
+                .contains("Tracking number: UPS 1Z999", "Please have $42.50 ready in cash for the courier.");
+        assertThat(emails.findByDedupeKey("order-12:CANCELLED").orElseThrow().getTextBody())
+                .contains("Reason: Out of stock", "You don't need to pay anything.");
+
+        internal("/internal/emails/order", "{\"key\":\"x\",\"to\":\"not-an-email\",\"event\":\"PLACED\",\"order\":{}}")
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void failedSendsAreRetriedLaterAndCanBeResentByAnAdmin() throws Exception {
+        internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", "")).andExpect(status().isAccepted());
+        doThrow(new IllegalStateException("Connection refused")).when(transport).send(any());
+
+        outbox.sendDue();
+        EmailMessage m = emails.findAll().getFirst();
+        assertThat(m.getStatus()).isEqualTo(EmailStatus.PENDING);
+        assertThat(m.getAttempts()).isEqualTo(1);
+        assertThat(m.getLastError()).isEqualTo("Connection refused");
+        assertThat(m.getNextAttemptAt()).isAfter(Instant.now().plusSeconds(30));
+        outbox.sendDue(); // not due yet
+        verify(transport, times(1)).send(any());
+
+        // after the last retry it gives up; an admin can send it again
+        m.markAttemptFailed("Connection refused", null);
+        emails.save(m);
+        String admin = token("ADMIN");
+        mvc.perform(get("/admin/emails")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/admin/emails").header("Authorization", "Bearer " + token("USER"))).andExpect(status().isForbidden());
+        mvc.perform(get("/admin/emails").param("status", "FAILED").header("Authorization", "Bearer " + admin))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].lastError").value("Connection refused"))
+                .andExpect(jsonPath("$.items[0].reference").value("order-12"));
+        mvc.perform(get("/admin/emails/summary").header("Authorization", "Bearer " + admin))
+                .andExpect(jsonPath("$.mailServerConfigured").value(true))
+                .andExpect(jsonPath("$.failed").value(1));
+
+        doNothing().when(transport).send(any());
+        mvc.perform(post("/admin/emails/" + m.getId() + "/retry").header("Authorization", "Bearer " + admin))
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        outbox.sendDue();
+        assertThat(emails.findById(m.getId()).orElseThrow().getStatus()).isEqualTo(EmailStatus.SENT);
+        mvc.perform(post("/admin/emails/" + m.getId() + "/retry").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    void resetLinksAreNeverShownToAdminsAndAreRemovedOnceSent() throws Exception {
+        String request = """
+                {"key":"password-reset-1","to":"jane@example.com","firstName":"Jane","token":"tok-SECRET_123",
+                 "expiresAt":"%s"}""".formatted(Instant.now().plusSeconds(1800));
+        internal("/internal/emails/password-reset", request).andExpect(status().isAccepted());
+        EmailMessage m = emails.findAll().getFirst();
+        assertThat(m.getSubject()).isEqualTo("Reset your Test Store password");
+        assertThat(m.getTextBody()).contains("https://shop.example.test/reset-password?token=tok-SECRET_123", "expires in 30 minutes");
+
+        String admin = token("ADMIN");
+        mvc.perform(get("/admin/emails/" + m.getId()).header("Authorization", "Bearer " + admin))
+                .andExpect(jsonPath("$.text").value(not(containsString("SECRET"))));
+
+        outbox.sendDue();
+        verify(transport).send(any());
+        EmailMessage sent = emails.findById(m.getId()).orElseThrow();
+        assertThat(sent.getStatus()).isEqualTo(EmailStatus.SENT);
+        assertThat(sent.getTextBody()).doesNotContain("SECRET");
+        assertThat(sent.getHtmlBody()).doesNotContain("SECRET");
+        mvc.perform(get("/admin/emails/" + m.getId()).header("Authorization", "Bearer " + admin))
+                .andExpect(jsonPath("$.text").value(EmailMessage.REMOVED_BODY));
+
+        // with no mail server, emails wait instead of failing
+        when(transport.isConfigured()).thenReturn(false);
+        internal("/internal/emails/password-reset", request.replace("password-reset-1", "password-reset-2"))
+                .andExpect(status().isAccepted());
+        outbox.sendDue();
+        verify(transport, times(1)).send(any());
+        assertThat(emails.findByDedupeKey("password-reset-2").orElseThrow().getStatus()).isEqualTo(EmailStatus.PENDING);
+    }
+
+    @Test
+    void expiredEmailsAreNotSent() throws Exception {
+        internal("/internal/emails/password-reset", """
+                {"key":"password-reset-9","to":"jane@example.com","firstName":"Jane","token":"tok-SECRET_9",
+                 "expiresAt":"%s"}""".formatted(Instant.now().plusSeconds(2))).andExpect(status().isAccepted());
+        Thread.sleep(2500);
+        outbox.sendDue();
+        verify(transport, never()).send(any());
+        EmailMessage m = emails.findByDedupeKey("password-reset-9").orElseThrow();
+        assertThat(m.getStatus()).isEqualTo(EmailStatus.EXPIRED);
+        assertThat(m.getTextBody()).doesNotContain("SECRET");
+    }
+}

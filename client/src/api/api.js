@@ -24,7 +24,7 @@ export const api = createApi({
   reducerPath: 'api',
   baseQuery,
   tagTypes: ['Catalog', 'Taxonomy', 'AdminProducts', 'Banners', 'Orders', 'AdminOrders', 'Users', 'Me', 'Wishlist',
-    'Reviews', 'AdminReviews', 'Discounts'],
+    'Reviews', 'AdminReviews', 'Discounts', 'Emails'],
   endpoints: () => ({}),
 });
 
