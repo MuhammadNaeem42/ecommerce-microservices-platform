@@ -17,6 +17,8 @@ client/build/
 
 # misc
 .DS_Store
+.vscode/
+.idea/
 client/.env
 client/.env.local
 client/.env.development.local

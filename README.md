@@ -173,8 +173,19 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `GET|POST /sellers/{id}/messages`, `GET /sellers/{id}/notifications`, `POST /sellers/{id}/notifications`
   (internal key)
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run the
+tests and what a pull request needs.
+
+## License
+
+[MIT](LICENSE). You can use, change and share this code, including in commercial projects, as long as you
+keep the copyright and license notice.
+
 ## Credits
 
-This project started from Ujjaval Desai's open-source
+This project started in 2022 from Ujjaval Desai's
 [spring-boot-react-ecommerce-app](https://github.com/ujjavaldesai07/spring-boot-react-ecommerce-app),
-which provided the original catalog, search and storefront code.
+which provided the original idea, service layout and storefront. That code has since been rewritten here:
+the services, the React client, the admin panel, payments and the deployment are new.
