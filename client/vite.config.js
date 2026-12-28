@@ -45,6 +45,8 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.js'],
       css: false,
+      // the checkout tests type a whole address key by key, which takes several seconds on a busy machine
+      testTimeout: 20000,
     },
   };
 });

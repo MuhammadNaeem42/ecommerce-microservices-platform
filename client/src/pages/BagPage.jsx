@@ -13,7 +13,9 @@ import Typography from '@mui/material/Typography';
 import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 import ShoppingBagOutlined from '@mui/icons-material/ShoppingBagOutlined';
 import { useLookupProductsQuery } from '../api/catalogApi';
-import { MAX_PER_PRODUCT, removeFromBag, selectBagItems, selectBagSubtotal, setQuantity, syncWithCatalog } from '../app/bagSlice';
+import {
+  MAX_PER_PRODUCT, removeFromBag, selectBagItems, selectBagSubtotal, setQuantity, syncWithCatalog, variantLabel,
+} from '../app/bagSlice';
 import EmptyState from '../components/EmptyState';
 import ProductImage from '../components/ProductImage';
 import ProductShelf from '../components/ProductShelf';
@@ -34,7 +36,7 @@ export default function BagPage() {
   const dispatch = useDispatch();
   const items = useSelector(selectBagItems);
   const subtotal = useSelector(selectBagSubtotal);
-  const ids = items.map((i) => i.productId);
+  const ids = [...new Set(items.map((i) => i.productId))];
   const { data: current, isFetching } = useLookupProductsQuery(ids, { skip: ids.length === 0, refetchOnMountOrArgChange: true });
 
   useEffect(() => {
@@ -62,32 +64,40 @@ export default function BagPage() {
         <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0 }}>
           {items.map((item) => {
             const max = Math.max(1, Math.min(MAX_PER_PRODUCT, item.stock ?? MAX_PER_PRODUCT));
+            const link = `/products/${item.productId}${item.variantId && !item.needsOption ? `?variant=${item.variantId}` : ''}`;
+            const option = variantLabel(item);
             return (
-              <Box component="li" key={item.productId}
+              <Box component="li" key={item.key}
                 sx={{ display: 'grid', gridTemplateColumns: '96px 1fr auto', gap: 2, py: 2.5, borderBottom: 1, borderColor: 'divider' }}>
-                <Box component={RouterLink} to={`/products/${item.productId}`}>
+                <Box component={RouterLink} to={link}>
                   <ProductImage src={item.imageUrl} alt={item.name} sx={{ borderRadius: 1, opacity: item.available ? 1 : 0.5 }} />
                 </Box>
                 <Box>
                   <Typography variant="body2" sx={{ color: 'text.secondary', fontWeight: 600 }}>{item.brand}</Typography>
-                  <Typography component={RouterLink} to={`/products/${item.productId}`} sx={{ fontWeight: 600, color: 'inherit', textDecoration: 'none' }}>
+                  <Typography component={RouterLink} to={link} sx={{ fontWeight: 600, color: 'inherit', textDecoration: 'none' }}>
                     {item.name}
                   </Typography>
+                  {option && <Typography variant="body2" sx={{ color: 'text.secondary' }}>{option}</Typography>}
                   <Typography sx={{ mt: 0.5 }}>{money(item.price)}</Typography>
                   {item.available ? (
                     <TextField select label="Quantity" value={Math.min(item.quantity, max)} sx={{ width: 110, mt: 1.5 }}
-                      onChange={(e) => dispatch(setQuantity({ productId: item.productId, quantity: Number(e.target.value) }))}>
+                      onChange={(e) => dispatch(setQuantity({ key: item.key, quantity: Number(e.target.value) }))}>
                       {Array.from({ length: max }, (_, i) => <MenuItem key={i + 1} value={i + 1}>{i + 1}</MenuItem>)}
                     </TextField>
+                  ) : item.needsOption ? (
+                    <Typography variant="body2" sx={{ color: 'error.main', fontWeight: 600, mt: 1 }}>
+                      {option ? `${option} is no longer sold.` : 'This now comes in different sizes or colours.'}{' '}
+                      <Box component={RouterLink} to={link} sx={{ color: 'inherit' }}>Choose again</Box>, then remove this line.
+                    </Typography>
                   ) : (
                     <Typography variant="body2" sx={{ color: 'error.main', fontWeight: 600, mt: 1 }}>
-                      No longer available. Remove it to check out.
+                      {option ? `Sold out in ${option}.` : 'No longer available.'} Remove it to check out.
                     </Typography>
                   )}
                 </Box>
                 <Box sx={{ textAlign: 'right' }}>
                   <Typography sx={{ fontWeight: 700 }}>{item.available ? money(item.price * item.quantity) : '—'}</Typography>
-                  <IconButton aria-label={`Remove ${item.name}`} onClick={() => dispatch(removeFromBag(item.productId))} sx={{ mt: 1 }}>
+                  <IconButton aria-label={`Remove ${item.name}${option ? ` (${option})` : ''}`} onClick={() => dispatch(removeFromBag(item.key))} sx={{ mt: 1 }}>
                     <DeleteOutlined />
                   </IconButton>
                 </Box>

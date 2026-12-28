@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -19,10 +19,20 @@ import {
 import { errorMessage, fieldErrors } from '../../api/api';
 import { dateTime } from '../../utils/format';
 import ImageUploader from './ImageUploader';
+import VariantsEditor from './VariantsEditor';
 import { ConfirmDialog, PageHeader } from './common';
 import { useToast } from './helpers';
 
-const EMPTY = { name: '', description: '', brandId: '', departmentId: '', categoryId: '', price: '', stock: '', images: [], active: true };
+const EMPTY = { name: '', description: '', brandId: '', departmentId: '', categoryId: '', price: '', stock: '', images: [], active: true, variants: [] };
+
+/** The form's values for a saved product (AdminProductDetail). */
+const toForm = (p) => ({
+  ...p,
+  description: p.description ?? '',
+  price: String(p.price),
+  stock: String(p.stock),
+  variants: (p.variants ?? []).map((v) => ({ id: v.id, color: v.color ?? '', size: v.size ?? '', stock: String(v.stock) })),
+});
 
 function TaxonomySelect({ control, name, label, options, serverError }) {
   return (
@@ -51,25 +61,31 @@ export default function ProductFormPage() {
 
   const { control, handleSubmit, reset, formState: { isDirty } } = useForm({ defaultValues: EMPTY });
   useEffect(() => {
-    if (product) {
-      reset({ ...product, description: product.description ?? '', price: String(product.price), stock: String(product.stock) });
-    }
+    if (product) reset(toForm(product));
   }, [product, reset]);
+  const variantRows = useWatch({ control, name: 'variants' }) ?? [];
+  const hasVariants = variantRows.length > 0;
+  const variantTotal = variantRows.reduce((n, v) => n + (Number.parseInt(v.stock, 10) || 0), 0);
+  const soldByVariant = Object.fromEntries((product?.variants ?? []).map((v) => [v.id, v.soldCount]));
 
   const server = fieldErrors(saveError);
 
   const onSubmit = async (values) => {
+    const variants = values.variants.map((v) => ({
+      id: v.id ?? null, color: v.color.trim() || null, size: v.size.trim() || null, stock: Number(v.stock),
+    }));
     const body = {
       ...values,
       name: values.name.trim(),
       description: values.description.trim() || null,
       price: Number(values.price),
-      stock: Number(values.stock),
+      stock: variants.length ? variants.reduce((n, v) => n + v.stock, 0) : Number(values.stock),
+      variants,
     };
     const result = await save({ id, body });
     if (result.error) return;
     if (editing) {
-      reset({ ...values });
+      reset(toForm(result.data)); // new rows now have ids, so the next save updates them instead of re-adding
       showToast('Product saved');
     } else {
       navigate(`/admin/products/${result.data.id}`, { replace: true });
@@ -113,6 +129,9 @@ export default function ProductFormPage() {
                 <ImageUploader value={field.value} onChange={field.onChange} error={fieldState.error?.message ?? server.images} />
               )} />
           </Paper>
+          <Paper variant="outlined" sx={{ p: 3 }}>
+            <VariantsEditor control={control} server={server} sold={soldByVariant} />
+          </Paper>
         </Box>
 
         <Box sx={{ display: 'grid', gap: 3 }}>
@@ -129,11 +148,15 @@ export default function ProductFormPage() {
                   <TextField {...field} label="Price" inputMode="decimal" error={Boolean(fieldState.error || server.price)} helperText={fieldState.error?.message ?? server.price}
                     slotProps={{ input: { startAdornment: <InputAdornment position="start">$</InputAdornment> } }} />
                 )} />
-              <Controller name="stock" control={control}
-                rules={{ required: 'Stock is required', validate: (v) => /^\d+$/.test(String(v)) || 'Whole number, 0 or more' }}
-                render={({ field, fieldState }) => (
-                  <TextField {...field} label="In stock" inputMode="numeric" error={Boolean(fieldState.error || server.stock)} helperText={fieldState.error?.message ?? server.stock} />
-                )} />
+              {hasVariants ? (
+                <TextField label="In stock" value={variantTotal} disabled helperText="Total of the sizes and colours" />
+              ) : (
+                <Controller name="stock" control={control}
+                  rules={{ required: 'Stock is required', validate: (v) => /^\d+$/.test(String(v)) || 'Whole number, 0 or more' }}
+                  render={({ field, fieldState }) => (
+                    <TextField {...field} label="In stock" inputMode="numeric" error={Boolean(fieldState.error || server.stock)} helperText={fieldState.error?.message ?? server.stock} />
+                  )} />
+              )}
             </Box>
           </Paper>
           <Paper variant="outlined" sx={{ p: 3, display: 'grid', gap: 2.5 }}>

@@ -85,6 +85,8 @@ public class CatalogQueryService {
                 facet(filter, ProductFilter.Facet.CATEGORY, "category"),
                 facet(filter, ProductFilter.Facet.BRAND, "brand"),
                 priceFacet(filter),
+                variantFacet(filter, ProductFilter.Facet.SIZE),
+                variantFacet(filter, ProductFilter.Facet.COLOR),
                 Arrays.stream(SortOption.values()).map(s -> new Option(s.id(), s.label())).toList());
     }
 
@@ -95,7 +97,7 @@ public class CatalogQueryService {
         List<ProductCard> related = recommendations.similarTo(List.of(p.getId()), List.of(), 4);
         return new ProductDetail(p.getId(), p.getName(), p.getDescription(), p.getPrice(), List.copyOf(p.getImages()),
                 ref(p.getBrand()), ref(p.getDepartment()), ref(p.getCategory()), p.getStock(), p.getStock() > 0,
-                p.isActive(), related, p.getRatingAverage(), p.getRatingCount());
+                p.isActive(), related, p.getRatingAverage(), p.getRatingCount(), variants(p));
     }
 
     /** Products by id, including inactive ones (flagged), so the bag and checkout can explain what changed. */
@@ -105,7 +107,8 @@ public class CatalogQueryService {
         }
         return products.findByIdIn(ids).stream()
                 .map(p -> new ProductSummary(p.getId(), p.getName(), p.getPrice(), p.primaryImage(),
-                        p.getBrand().getName(), p.getStock(), p.isActive(), p.getRatingAverage(), p.getRatingCount()))
+                        p.getBrand().getName(), p.getStock(), p.isActive(), p.getRatingAverage(), p.getRatingCount(),
+                        variants(p)))
                 .toList();
     }
 
@@ -155,6 +158,43 @@ public class CatalogQueryService {
             result.add(new FacetValue(range.id(), range.label(), count));
         }
         return result;
+    }
+
+    /**
+     * Sizes (or colours) in stock among the matching products. A size count respects the chosen colours, so with
+     * Black selected "M" counts only products that have black in M.
+     */
+    private List<FacetValue> variantFacet(ProductFilter filter, ProductFilter.Facet facet) {
+        boolean bySize = facet == ProductFilter.Facet.SIZE;
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Object[]> cq = cb.createQuery(Object[].class);
+        Root<Product> root = cq.from(Product.class);
+        Join<Product, ProductVariant> v = root.join("variants");
+        Path<String> value = v.get(bySize ? "size" : "color");
+        List<Predicate> where = new ArrayList<>(List.of(cb.gt(v.get("stock"), 0), cb.isNotNull(value)));
+        Predicate spec = filter.specificationExcept(facet).toPredicate(root, cq, cb);
+        if (spec != null) {
+            where.add(spec);
+        }
+        Set<String> other = bySize ? filter.colors() : filter.sizes();
+        if (!other.isEmpty()) {
+            where.add(cb.lower(v.get(bySize ? "color" : "size")).in(other));
+        }
+        Expression<Long> count = cb.countDistinct(root);
+        cq.multiselect(value, count).where(where.toArray(Predicate[]::new)).groupBy(value);
+        List<FacetValue> values = em.createQuery(cq).setMaxResults(200).getResultList().stream()
+                .map(r -> new FacetValue((String) r[0], (String) r[0], (Long) r[1]))
+                .collect(Collectors.toCollection(ArrayList::new));
+        values.sort(bySize
+                ? Comparator.comparing(FacetValue::name, VariantNames.SIZE_ORDER)
+                : Comparator.comparing(FacetValue::count).reversed().thenComparing(FacetValue::name));
+        return values;
+    }
+
+    static List<VariantView> variants(Product p) {
+        return p.getVariants().stream()
+                .map(v -> new VariantView(v.getId(), v.getColor(), v.getSize(), v.getStock(), v.getStock() > 0))
+                .toList();
     }
 
     private static Map<Long, List<NavLink>> groupLinks(List<Object[]> rows, int limit) {

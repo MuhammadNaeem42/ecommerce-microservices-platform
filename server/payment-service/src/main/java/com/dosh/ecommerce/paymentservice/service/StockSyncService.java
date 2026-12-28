@@ -57,7 +57,7 @@ public class StockSyncService {
                 .filter(o -> o.getStockStatus() == StockStatus.NOT_RESERVED)
                 .filter(o -> o.getFulfillmentStatus() != FulfillmentStatus.CANCELLED)
                 .map(o -> new Pending(o.stockReference(), o.getItems().stream()
-                        .map(i -> new StockLine(i.getProductId(), i.getQuantity())).toList()))
+                        .map(i -> new StockLine(i.getProductId(), i.getVariantId(), i.getQuantity())).toList()))
                 .orElse(null));
         if (pending == null) {
             return;

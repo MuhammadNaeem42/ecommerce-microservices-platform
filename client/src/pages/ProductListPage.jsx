@@ -19,8 +19,32 @@ import EmptyState from '../components/EmptyState';
 import ProductGrid from '../components/ProductGrid';
 
 const PAGE_SIZE = 24;
-const FILTER_KEYS = ['department', 'category', 'brand', 'price'];
+const FILTER_KEYS = ['department', 'category', 'brand', 'price', 'sizes', 'colors'];
 const split = (v) => (v ? v.split(',').filter(Boolean) : []);
+
+/** Sizes as a grid of small buttons: quicker to scan than a long list of checkboxes. */
+function SizeFacet({ values, selected, onToggle }) {
+  const visible = values.filter((v) => v.count > 0 || selected.includes(v.id));
+  if (!visible.length) return null;
+  return (
+    <Box component="fieldset" sx={{ border: 0, p: 0, m: 0, mb: 3 }}>
+      <Typography component="legend" variant="h6" sx={{ mb: 1 }}>Size</Typography>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+        {visible.map((v) => {
+          const on = selected.includes(v.id);
+          return (
+            <Button key={v.id} size="small" variant={on ? 'contained' : 'outlined'} aria-pressed={on}
+              aria-label={`${v.name}, ${v.count} ${v.count === 1 ? 'product' : 'products'}`}
+              onClick={() => onToggle('sizes', v.id)}
+              sx={{ minWidth: 48, px: 1, fontWeight: 700, ...(on ? {} : { borderColor: 'divider', color: 'text.primary' }) }}>
+              {v.name}
+            </Button>
+          );
+        })}
+      </Box>
+    </Box>
+  );
+}
 
 function FacetGroup({ title, param, values, selected, onToggle }) {
   const [expanded, setExpanded] = useState(false);
@@ -50,7 +74,7 @@ function FacetGroup({ title, param, values, selected, onToggle }) {
 export default function ProductListPage() {
   const [params, setParams] = useSearchParams();
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const filter = Object.fromEntries(['department', 'category', 'brand', 'price', 'q'].map((k) => [k, params.get(k) ?? undefined]));
+  const filter = Object.fromEntries([...FILTER_KEYS, 'q'].map((k) => [k, params.get(k) ?? undefined]));
   const sort = params.get('sort') ?? 'newest';
   const page = Math.max(1, Number(params.get('page') ?? 1));
 
@@ -86,6 +110,8 @@ export default function ProductListPage() {
       <FacetGroup title="Department" param="department" values={filters.data.departments} selected={split(params.get('department'))} onToggle={toggle} />
       <FacetGroup title="Category" param="category" values={filters.data.categories} selected={split(params.get('category'))} onToggle={toggle} />
       <FacetGroup title="Brand" param="brand" values={filters.data.brands} selected={split(params.get('brand'))} onToggle={toggle} />
+      <SizeFacet values={filters.data.sizes ?? []} selected={split(params.get('sizes'))} onToggle={toggle} />
+      <FacetGroup title="Colour" param="colors" values={filters.data.colors ?? []} selected={split(params.get('colors'))} onToggle={toggle} />
       <FacetGroup title="Price" param="price" values={filters.data.prices} selected={split(params.get('price'))} onToggle={toggle} />
       {activeCount > 0 && <Button onClick={clearAll}>Clear filters</Button>}
     </Box>

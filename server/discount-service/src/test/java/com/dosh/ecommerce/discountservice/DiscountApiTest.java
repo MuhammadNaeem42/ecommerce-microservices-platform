@@ -59,7 +59,7 @@ class DiscountApiTest {
 
     private static String token(String user, String role) {
         return Jwts.builder().subject(user).claim("roles", List.of(role))
-                .expiration(new Date(System.currentTimeMillis() + 60_000))
+                .expiration(new Date(System.currentTimeMillis() + 3_600_000)) // an hour: built before a possibly slow Spring start
                 .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
     }
 

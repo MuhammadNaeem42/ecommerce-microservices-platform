@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink, useNavigate, useParams } from 'react-router';
+import { Link as RouterLink, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useDispatch, useSelector } from 'react-redux';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -14,13 +14,15 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useGetProductQuery } from '../api/catalogApi';
 import { errorMessage } from '../api/api';
-import { addToBag, MAX_PER_PRODUCT, selectBagItems } from '../app/bagSlice';
+import { addToBag, bagKey, MAX_PER_PRODUCT, selectBagItems } from '../app/bagSlice';
 import EmptyState from '../components/EmptyState';
 import PriceTag from '../components/PriceTag';
 import ProductImage from '../components/ProductImage';
 import ProductReviews from '../components/ProductReviews';
 import ProductShelf from '../components/ProductShelf';
 import StarRating from '../components/StarRating';
+import VariantPicker from '../components/VariantPicker';
+import { findVariant } from '../utils/variants';
 import WishlistButton from '../components/WishlistButton';
 import { clearRecentlyViewed, productViewed } from '../app/recentlyViewedSlice';
 import { useBoughtTogether, useRecentlyViewed } from '../hooks/useRecommendations';
@@ -30,11 +32,14 @@ export default function ProductPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const dispatch = useDispatch();
+  const [searchParams] = useSearchParams();
   const { data: product, isLoading, error } = useGetProductQuery(id);
-  const inBag = useSelector(selectBagItems).find((i) => i.productId === Number(id))?.quantity ?? 0;
+  const bagItems = useSelector(selectBagItems);
   const [imageIndex, setImageIndex] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [added, setAdded] = useState(false);
+  const [choice, setChoice] = useState(null); // { productId, color, size } picked by the shopper
+  const [pickError, setPickError] = useState('');
   const productId = Number(id);
   const seeds = useMemo(() => [productId], [productId]);
   const alsoBought = useBoughtTogether(seeds, { exclude: seeds, limit: 4 });
@@ -64,7 +69,30 @@ export default function ProductPage() {
   }
   if (error) return <Container sx={{ py: 5 }}><Alert severity="error">{errorMessage(error)}</Alert></Container>;
 
-  const maxQty = Math.max(0, Math.min(MAX_PER_PRODUCT, product.stock) - inBag);
+  // colour and size: the shopper's choice, else the one in the link (?variant=, from the bag), else the only option
+  const variants = product.variants ?? [];
+  const colors = [...new Set(variants.map((v) => v.color).filter(Boolean))];
+  const sizes = [...new Set(variants.map((v) => v.size).filter(Boolean))];
+  const fromLink = variants.find((v) => v.id === Number(searchParams.get('variant')) && v.inStock);
+  const picked = choice?.productId === productId ? choice : fromLink ?? {};
+  const color = picked.color ?? (colors.length === 1 ? colors[0] : null);
+  const onlySize = sizes.length === 1 && findVariant(variants, color, sizes[0])?.inStock ? sizes[0] : null;
+  const size = picked.size ?? onlySize;
+  const variant = variants.length ? findVariant(variants, color, size) : null;
+  const missing = [colors.length && !color && 'colour', sizes.length && !size && 'size'].filter(Boolean).join(' and ');
+
+  const choose = (next) => {
+    // a size not sold in the newly chosen colour is cleared
+    const keepSize = next.size && (!next.color || findVariant(variants, next.color, next.size)?.inStock);
+    setChoice({ productId, color: next.color, size: keepSize ? next.size : null });
+    setPickError('');
+  };
+
+  const stock = variant ? variant.stock : product.stock;
+  const inBag = bagItems.find((i) => i.key === bagKey(product.id, variant?.id))?.quantity ?? 0;
+  const maxQty = variants.length && !variant
+    ? Math.min(MAX_PER_PRODUCT, Math.max(0, ...variants.map((v) => v.stock)))
+    : Math.max(0, Math.min(MAX_PER_PRODUCT, stock) - inBag);
   // the shape the saved list holds (a product card)
   const wishlistCard = {
     id: product.id, name: product.name, price: product.price, imageUrl: product.images[0] ?? null, brand: product.brand.name,
@@ -73,7 +101,11 @@ export default function ProductPage() {
   const images = product.images.length ? product.images : [null];
 
   const add = () => {
-    dispatch(addToBag({ product: { ...product, imageUrl: product.images[0], brand: product.brand.name }, quantity }));
+    if (variants.length && !variant) {
+      setPickError(`Choose a ${missing || 'size'} first.`);
+      return;
+    }
+    dispatch(addToBag({ product: { ...product, imageUrl: product.images[0], brand: product.brand.name }, variant, quantity }));
     setAdded(true);
     setQuantity(1);
   };
@@ -116,9 +148,15 @@ export default function ProductPage() {
           )}
           <Box sx={{ my: 3 }}><PriceTag price={product.price} size="large" /></Box>
 
+          {product.inStock && variants.length > 0 && (
+            <VariantPicker variants={variants} color={color} size={size} onChange={choose} error={pickError} />
+          )}
+
           {product.inStock ? (
-            <Typography sx={{ color: product.stock <= 3 ? 'warning.main' : 'success.main', fontWeight: 600, mb: 2 }}>
-              {product.stock <= 3 ? `Only ${product.stock} left` : 'In stock'}
+            <Typography sx={{ color: stock <= 3 ? 'warning.main' : 'success.main', fontWeight: 600, mb: 2 }}>
+              {variants.length && !variant ? 'In stock'
+                : stock <= 3 ? `Only ${stock} left${variant ? ` in ${[variant.color, variant.size].filter(Boolean).join(', ')}` : ''}`
+                  : 'In stock'}
             </Typography>
           ) : (
             <Typography sx={{ color: 'error.main', fontWeight: 600, mb: 2 }}>Sold out</Typography>
@@ -130,7 +168,7 @@ export default function ProductPage() {
                 disabled={maxQty === 0} sx={{ width: 110 }}>
                 {Array.from({ length: Math.max(maxQty, 1) }, (_, i) => <MenuItem key={i + 1} value={i + 1}>{i + 1}</MenuItem>)}
               </TextField>
-              <Button variant="contained" size="large" onClick={add} disabled={maxQty === 0} sx={{ flex: 1, minWidth: 200 }}>
+              <Button variant="contained" size="large" onClick={add} disabled={maxQty === 0 && (!variants.length || !!variant)} sx={{ flex: 1, minWidth: 200 }}>
                 Add to bag
               </Button>
               <WishlistButton product={wishlistCard} variant="outlined" />

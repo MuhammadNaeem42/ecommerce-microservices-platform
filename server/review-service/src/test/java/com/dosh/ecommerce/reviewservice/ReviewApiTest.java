@@ -85,7 +85,7 @@ class ReviewApiTest {
         if (name != null) {
             builder.claim("name", name);
         }
-        return builder.expiration(new Date(System.currentTimeMillis() + 60_000))
+        return builder.expiration(new Date(System.currentTimeMillis() + 3_600_000)) // an hour: built before a possibly slow Spring start
                 .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
     }
 

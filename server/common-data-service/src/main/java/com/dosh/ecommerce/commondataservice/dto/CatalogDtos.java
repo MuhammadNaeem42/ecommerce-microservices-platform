@@ -27,9 +27,18 @@ public final class CatalogDtos {
                               int stock, boolean inStock, BigDecimal rating, int reviewCount) {
     }
 
+    /**
+     * variants: the product's colours and sizes, each with its own stock (empty when it is sold as one item).
+     * stock is then the total of the variants.
+     */
     public record ProductDetail(Long id, String name, String description, BigDecimal price, List<String> images,
                                 Ref brand, Ref department, Ref category, int stock, boolean inStock,
-                                boolean active, List<ProductCard> related, BigDecimal rating, int reviewCount) {
+                                boolean active, List<ProductCard> related, BigDecimal rating, int reviewCount,
+                                List<VariantView> variants) {
+    }
+
+    /** One colour and/or size. color or size may be null when the product varies by only one of them. */
+    public record VariantView(Long id, String color, String size, int stock, boolean inStock) {
     }
 
     // ---- reviews and wishlist ----
@@ -40,7 +49,8 @@ public final class CatalogDtos {
     /** Used by the shopping bag and by payment-service to price orders. */
     /** What the other services read about products (bag, checkout, saved items, reviews, discounts). */
     public record ProductSummary(Long id, String name, BigDecimal price, String imageUrl, String brand,
-                                 int stock, boolean active, BigDecimal rating, int reviewCount) {
+                                 int stock, boolean active, BigDecimal rating, int reviewCount,
+                                 List<VariantView> variants) {
     }
 
     /** Sent by review-service whenever a product's visible reviews change. average is null with no reviews. */
@@ -57,8 +67,10 @@ public final class CatalogDtos {
     public record Option(String id, String label) {
     }
 
+    /** sizes and colors count products that have that size or colour in stock. */
     public record FilterResponse(List<FacetValue> departments, List<FacetValue> categories, List<FacetValue> brands,
-                                 List<FacetValue> prices, List<Option> sorts) {
+                                 List<FacetValue> prices, List<FacetValue> sizes, List<FacetValue> colors,
+                                 List<Option> sorts) {
     }
 
     public record Tile(Long id, String name, String slug, String imageUrl) {
@@ -116,11 +128,28 @@ public final class CatalogDtos {
             @Max(1_000_000) Integer stock,
             @NotEmpty(message = "Add at least one image") @Size(max = 8, message = "At most 8 images")
             List<@NotBlank @Pattern(regexp = IMAGE_URL, message = "Each image must be an uploaded image or an http(s) URL") String> images,
-            Boolean active) {
+            Boolean active,
+            @Size(max = 100, message = "At most 100 sizes and colours") List<@Valid @NotNull VariantRequest> variants) {
 
         public ProductRequest {
             active = active == null || active;
+            variants = variants == null ? List.of() : variants;
         }
+    }
+
+    /**
+     * A colour and/or size with its stock. id: an existing variant to change (keeps its sales history);
+     * leave it out for a new one. With variants, the product's stock is their total.
+     */
+    public record VariantRequest(
+            Long id,
+            @Size(max = 30, message = "Colour must be 30 characters or fewer") String color,
+            @Size(max = 20, message = "Size must be 20 characters or fewer") String size,
+            @NotNull(message = "Stock is required") @Min(value = 0, message = "Stock cannot be negative")
+            @Max(100_000) Integer stock) {
+    }
+
+    public record AdminVariantView(Long id, String color, String size, int stock, int soldCount) {
     }
 
     public record AdminProductRow(Long id, String name, String brand, String department, String category,
@@ -130,7 +159,8 @@ public final class CatalogDtos {
 
     public record AdminProductDetail(Long id, String name, String description, Long brandId, Long departmentId,
                                      Long categoryId, BigDecimal price, int stock, int soldCount, boolean active,
-                                     List<String> images, Instant createdAt, Instant updatedAt) {
+                                     List<String> images, Instant createdAt, Instant updatedAt,
+                                     List<AdminVariantView> variants) {
     }
 
     public record BannerRequest(
@@ -161,7 +191,8 @@ public final class CatalogDtos {
 
     // ---- internal (payment-service) ----
 
-    public record StockLine(@NotNull Long productId, @Min(1) @Max(1000) int quantity) {
+    /** variantId: the colour/size to take from; required for products that have variants. */
+    public record StockLine(@NotNull Long productId, Long variantId, @Min(1) @Max(1000) int quantity) {
     }
 
     public record ReserveRequest(@NotBlank @Size(max = 64) String orderRef,

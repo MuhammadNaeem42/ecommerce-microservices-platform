@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 import static com.dosh.ecommerce.paymentservice.service.Money.fromCents;
 import static com.dosh.ecommerce.paymentservice.service.Money.toCents;
@@ -146,7 +147,7 @@ public class OrderService {
         CustomerOrder saved = takeDiscount(orders.save(order));
 
         ReserveOutcome outcome = catalog.reserve(saved.stockReference(), saved.getItems().stream()
-                .map(i -> new StockLine(i.getProductId(), i.getQuantity())).toList());
+                .map(i -> new StockLine(i.getProductId(), i.getVariantId(), i.getQuantity())).toList());
         switch (outcome) {
             case RESERVED -> {
                 saved.setStockStatus(StockStatus.RESERVED);
@@ -209,10 +210,17 @@ public class OrderService {
         return orders.save(order);
     }
 
-    private static Map<Long, Integer> quantities(List<CartItem> items) {
-        Map<Long, Integer> quantities = new LinkedHashMap<>();
-        items.forEach(i -> quantities.merge(i.productId(), i.quantity(), Integer::sum));
-        quantities.forEach((id, qty) -> {
+    /** A line of the bag: a product, or one colour/size of it. */
+    private record Line(Long productId, Long variantId) {
+        String key() {
+            return variantId == null ? String.valueOf(productId) : productId + ":" + variantId;
+        }
+    }
+
+    private static Map<Line, Integer> quantities(List<CartItem> items) {
+        Map<Line, Integer> quantities = new LinkedHashMap<>();
+        items.forEach(i -> quantities.merge(new Line(i.productId(), i.variantId()), i.quantity(), Integer::sum));
+        quantities.forEach((line, qty) -> {
             if (qty > 10) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "At most 10 of each product can be ordered.");
             }
@@ -220,23 +228,47 @@ public class OrderService {
         return quantities;
     }
 
+    /** Why a line cannot be sold as it is, or null if it can. */
+    private static String problem(CatalogProduct p, Line line, int qty) {
+        if (p == null || !p.active()) {
+            return (p == null ? "This product" : p.name()) + " is no longer available.";
+        }
+        if (p.price() == null || p.price().signum() <= 0) {
+            return p.name() + " cannot be sold right now.";
+        }
+        if (p.variants().isEmpty()) {
+            if (line.variantId() != null) {
+                return p.name() + " has changed. Remove it from your bag and add it again.";
+            }
+            return p.stock() >= qty ? null
+                    : p.stock() == 0 ? p.name() + " is sold out." : "Only " + p.stock() + " of " + p.name() + " left.";
+        }
+        if (line.variantId() == null) {
+            boolean sized = p.variants().stream().anyMatch(v -> v.size() != null);
+            return "Choose a " + (sized ? "size" : "colour") + " for " + p.name() + ".";
+        }
+        CatalogClient.CatalogVariant v = p.variant(line.variantId()).orElse(null);
+        if (v == null) {
+            return p.name() + " is no longer sold in the option you chose. Choose another.";
+        }
+        String name = p.name() + " (" + v.label() + ")";
+        return v.stock() >= qty ? null
+                : v.stock() == 0 ? name + " is sold out." : "Only " + v.stock() + " of " + name + " left.";
+    }
+
     /** Builds an unsaved order priced from the catalog, after checking every item can be sold. */
     private CustomerOrder priceOrder(CreatePaymentIntentRequest request, String username) {
         ShippingOption shipping = ShippingOption.fromId(request.shippingOption())
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Unknown delivery option."));
 
-        Map<Long, Integer> quantities = quantities(request.items());
-        Map<Long, CatalogProduct> products = catalog.lookup(quantities.keySet());
+        Map<Line, Integer> quantities = quantities(request.items());
+        Map<Long, CatalogProduct> products = catalog.lookup(
+                quantities.keySet().stream().map(Line::productId).collect(Collectors.toCollection(LinkedHashSet::new)));
         Map<String, String> problems = new LinkedHashMap<>();
-        quantities.forEach((id, qty) -> {
-            CatalogProduct p = products.get(id);
-            if (p == null || !p.active()) {
-                problems.put(String.valueOf(id), (p == null ? "This product" : p.name()) + " is no longer available.");
-            } else if (p.stock() < qty) {
-                problems.put(String.valueOf(id), p.stock() == 0 ? p.name() + " is sold out."
-                        : "Only " + p.stock() + " of " + p.name() + " left.");
-            } else if (p.price() == null || p.price().signum() <= 0) {
-                problems.put(String.valueOf(id), p.name() + " cannot be sold right now.");
+        quantities.forEach((line, qty) -> {
+            String problem = problem(products.get(line.productId()), line, qty);
+            if (problem != null) {
+                problems.put(line.key(), problem);
             }
         });
         if (!problems.isEmpty()) {
@@ -260,10 +292,15 @@ public class OrderService {
         order.setCurrency(currency);
 
         long subtotal = 0;
-        for (Map.Entry<Long, Integer> line : quantities.entrySet()) {
-            CatalogProduct p = products.get(line.getKey());
+        for (Map.Entry<Line, Integer> line : quantities.entrySet()) {
+            CatalogProduct p = products.get(line.getKey().productId());
             OrderItem item = new OrderItem();
             item.setProductId(p.id());
+            p.variant(line.getKey().variantId()).ifPresent(v -> {
+                item.setVariantId(v.id());
+                item.setColor(v.color());
+                item.setSize(v.size());
+            });
             item.setProductName(p.name());
             item.setBrand(p.brand());
             item.setImageUrl(p.imageUrl());

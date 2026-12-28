@@ -3,6 +3,8 @@ package com.dosh.ecommerce.paymentservice;
 import com.jayway.jsonpath.JsonPath;
 import com.dosh.ecommerce.paymentservice.client.CatalogClient;
 import com.dosh.ecommerce.paymentservice.client.CatalogClient.CatalogProduct;
+import com.dosh.ecommerce.paymentservice.client.CatalogClient.CatalogVariant;
+import com.dosh.ecommerce.paymentservice.client.CatalogClient.StockLine;
 import com.dosh.ecommerce.paymentservice.client.CatalogClient.ReserveOutcome;
 import com.dosh.ecommerce.paymentservice.client.DiscountClient;
 import com.dosh.ecommerce.paymentservice.client.DiscountClient.Quote;
@@ -79,7 +81,10 @@ class PaymentFlowTest {
                 1L, new CatalogProduct(1L, "Linen Dress", new BigDecimal("40.00"), "/images/a.jpg", "Acme", 5, true),
                 2L, new CatalogProduct(2L, "Oxford Shirt", new BigDecimal("25.50"), "/images/b.jpg", "Zen", 1, true),
                 3L, new CatalogProduct(3L, "Old Coat", new BigDecimal("90.00"), null, "Acme", 9, false),
-                4L, new CatalogProduct(4L, "Wool Scarf", new BigDecimal("15.00"), "/images/d.jpg", "Zen", 20, true)));
+                4L, new CatalogProduct(4L, "Wool Scarf", new BigDecimal("15.00"), "/images/d.jpg", "Zen", 20, true),
+                5L, new CatalogProduct(5L, "Cotton Tee", new BigDecimal("20.00"), "/images/e.jpg", "Acme", 3, true,
+                        List.of(new CatalogVariant(51L, "Black", "M", 2), new CatalogVariant(52L, "Black", "L", 1),
+                                new CatalogVariant(53L, "Black", "S", 0)))));
         when(catalog.reserve(anyString(), anyList())).thenReturn(ReserveOutcome.RESERVED);
         when(catalog.release(anyString())).thenReturn(true);
         when(recommendations.orderPlaced(anyString(), anyList(), any())).thenReturn(true);
@@ -184,6 +189,43 @@ class PaymentFlowTest {
         mvc.perform(post("/payment/intent").contentType(MediaType.APPLICATION_JSON).content("""
                         {"items":[],"shippingOption":"STANDARD","shippingAddress":{"zipCode":"x"}}"""))
                 .andExpect(status().isBadRequest());
+    }
+
+    private ResultActions tryCheckout(String items) throws Exception {
+        return mvc.perform(post("/payment/intent").contentType(MediaType.APPLICATION_JSON).content("""
+                {"items":%s,"shippingOption":"STANDARD","shippingAddress":%s}""".formatted(items, ADDRESS)));
+    }
+
+    @Test
+    void sizesAndColoursAreCheckedAndKeptOnTheOrder() throws Exception {
+        tryCheckout("[{\"productId\":5,\"quantity\":1}]").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Choose a size for Cotton Tee."));
+        tryCheckout("[{\"productId\":5,\"variantId\":53,\"quantity\":1}]").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.details['5:53']").value("Cotton Tee (Black, S) is sold out."));
+        // two lines of the same size add up
+        tryCheckout("[{\"productId\":5,\"variantId\":51,\"quantity\":2},{\"productId\":5,\"variantId\":51,\"quantity\":1}]")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Only 2 of Cotton Tee (Black, M) left."));
+        tryCheckout("[{\"productId\":5,\"variantId\":99,\"quantity\":1}]").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Cotton Tee is no longer sold in the option you chose. Choose another."));
+        tryCheckout("[{\"productId\":1,\"variantId\":51,\"quantity\":1}]").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Linen Dress has changed. Remove it from your bag and add it again."));
+        assertThat(orders.count()).isZero();
+
+        String jane = token("jane", "USER");
+        long id = cashOrder(jane, "[{\"productId\":5,\"variantId\":51,\"quantity\":2},"
+                + "{\"productId\":5,\"variantId\":52,\"quantity\":1},{\"productId\":1,\"quantity\":1}]");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<StockLine>> lines = ArgumentCaptor.forClass(List.class);
+        verify(catalog).reserve(eq("order-" + id), lines.capture());
+        assertThat(lines.getValue()).containsExactlyInAnyOrder(new StockLine(5L, 51L, 2), new StockLine(5L, 52L, 1),
+                new StockLine(1L, null, 1));
+        as(jane, get("/orders/" + id))
+                .andExpect(jsonPath("$.subtotal").value(100.0))
+                .andExpect(jsonPath("$.items[0].color").value("Black"))
+                .andExpect(jsonPath("$.items[0].size").value("M"))
+                .andExpect(jsonPath("$.items[0].variantId").value(51))
+                .andExpect(jsonPath("$.items[2].size").doesNotExist());
     }
 
     @Test

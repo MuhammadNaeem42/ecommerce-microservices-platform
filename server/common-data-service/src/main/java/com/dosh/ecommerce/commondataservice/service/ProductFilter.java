@@ -1,10 +1,8 @@
 package com.dosh.ecommerce.commondataservice.service;
 
 import com.dosh.ecommerce.commondataservice.entity.Product;
-import jakarta.persistence.criteria.CriteriaBuilder;
-import jakarta.persistence.criteria.Expression;
-import jakarta.persistence.criteria.Path;
-import jakarta.persistence.criteria.Predicate;
+import com.dosh.ecommerce.commondataservice.entity.ProductVariant;
+import jakarta.persistence.criteria.*;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.math.BigDecimal;
@@ -12,20 +10,33 @@ import java.util.*;
 import java.util.stream.Collectors;
 
 /**
- * Storefront filter. Each set holds slugs (or price-range ids); an empty set means "any". Values within a
- * set are OR-ed, different sets are AND-ed. Words in the search text must each match the product name,
- * brand, category or department.
+ * Storefront filter. Each set holds slugs (or price-range ids, sizes, colours); an empty set means "any".
+ * Values within a set are OR-ed, different sets are AND-ed. Sizes and colours match products that have such a
+ * variant in stock (both together when both are chosen: "black in M", not "black, or anything in M"). Words in
+ * the search text must each match the product name, brand, category or department.
  */
 public record ProductFilter(Set<String> departments, Set<String> categories, Set<String> brands,
-                            Set<PriceRange> prices, String query, boolean includeInactive) {
+                            Set<PriceRange> prices, Set<String> sizes, Set<String> colors, String query,
+                            boolean includeInactive) {
 
-    public enum Facet { DEPARTMENT, CATEGORY, BRAND, PRICE }
+    public enum Facet { DEPARTMENT, CATEGORY, BRAND, PRICE, SIZE, COLOR }
 
     public static ProductFilter of(String departments, String categories, String brands, String prices, String query) {
+        return of(departments, categories, brands, prices, null, null, query);
+    }
+
+    public static ProductFilter of(String departments, String categories, String brands, String prices,
+                                   String sizes, String colors, String query) {
         return new ProductFilter(split(departments), split(categories), split(brands),
                 split(prices).stream().map(PriceRange::fromId).flatMap(Optional::stream)
                         .collect(Collectors.toCollection(() -> EnumSet.noneOf(PriceRange.class))),
-                query == null ? "" : query.trim(), false);
+                lower(split(sizes)), lower(split(colors)), query == null ? "" : query.trim(), false);
+    }
+
+    /** Everything, hidden products included (the admin list). */
+    public static ProductFilter adminSearch(String query) {
+        return new ProductFilter(Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(),
+                query == null ? "" : query.trim(), true);
     }
 
     public Specification<Product> specification() {
@@ -51,6 +62,21 @@ public record ProductFilter(Set<String> departments, Set<String> categories, Set
             if (excluded != Facet.PRICE && !prices.isEmpty()) {
                 Path<BigDecimal> price = root.get("price");
                 predicates.add(cb.or(prices.stream().map(r -> inRange(cb, price, r)).toArray(Predicate[]::new)));
+            }
+            boolean bySize = excluded != Facet.SIZE && !sizes.isEmpty();
+            boolean byColor = excluded != Facet.COLOR && !colors.isEmpty();
+            if (bySize || byColor) {
+                Subquery<Long> sub = cq.subquery(Long.class);
+                Root<ProductVariant> v = sub.from(ProductVariant.class);
+                List<Predicate> match = new ArrayList<>(List.of(cb.equal(v.get("product"), root), cb.gt(v.get("stock"), 0)));
+                if (bySize) {
+                    match.add(cb.lower(v.get("size")).in(sizes));
+                }
+                if (byColor) {
+                    match.add(cb.lower(v.get("color")).in(colors));
+                }
+                sub.select(v.get("id")).where(match.toArray(Predicate[]::new));
+                predicates.add(cb.exists(sub));
             }
             for (String word : query.toLowerCase(Locale.ROOT).split("\\s+")) {
                 if (word.isBlank()) {
@@ -79,6 +105,11 @@ public record ProductFilter(Set<String> departments, Set<String> categories, Set
 
     private static String escapeLike(String s) {
         return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+    }
+
+    private static Set<String> lower(Set<String> values) {
+        return values.stream().map(s -> s.toLowerCase(Locale.ROOT))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     private static Set<String> split(String csv) {
