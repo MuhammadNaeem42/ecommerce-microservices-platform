@@ -25,4 +25,9 @@ public class InternalStockController {
     public StockResult release(@Valid @RequestBody ReleaseRequest request) {
         return stock.release(request);
     }
+
+    @PostMapping("/restock")
+    public StockResult restock(@Valid @RequestBody RestockRequest request) {
+        return stock.restock(request);
+    }
 }

@@ -1,5 +1,6 @@
 package com.dosh.ecommerce.notificationservice;
 
+import com.dosh.ecommerce.notificationservice.entity.EmailKind;
 import com.dosh.ecommerce.notificationservice.entity.EmailMessage;
 import com.dosh.ecommerce.notificationservice.entity.EmailStatus;
 import com.dosh.ecommerce.notificationservice.mail.MailTransport;
@@ -116,6 +117,48 @@ class NotificationApiTest {
 
         internal("/internal/emails/order", "{\"key\":\"x\",\"to\":\"not-an-email\",\"event\":\"PLACED\",\"order\":{}}")
                 .andExpect(status().isBadRequest());
+    }
+
+    private static String returnEmail(String event, String payment, String extra) {
+        return """
+                {"key":"return-3:%s","to":"jane@example.com","event":"%s","details":{"returnId":3,"orderId":12,
+                 "firstName":"Jane","paymentMethod":"%s","currency":"usd",
+                 "items":[{"name":"Linen <dress>","brand":"Acme","option":"Black, M","quantity":1}]%s}}
+                """.formatted(event, event, payment, extra);
+    }
+
+    @Test
+    void returnDecisionsAreEmailedOnceEach() throws Exception {
+        internal("/internal/emails/return", returnEmail("APPROVED", "CARD", ",\"storeNote\":\"Post it to 1 Store St.\""))
+                .andExpect(status().isAccepted());
+        internal("/internal/emails/return", returnEmail("APPROVED", "CARD", ",\"storeNote\":\"Post it to 1 Store St.\""))
+                .andExpect(jsonPath("$.duplicate").value(true));
+        EmailMessage approved = emails.findByDedupeKey("return-3:APPROVED").orElseThrow();
+        assertThat(approved.getKind()).isEqualTo(EmailKind.RETURN_APPROVED);
+        assertThat(approved.getReference()).isEqualTo("order-12");
+        assertThat(approved.getSubject()).isEqualTo("Your return for order #12 is approved");
+        assertThat(approved.getTextBody()).contains("How to send them back: Post it to 1 Store St.",
+                "Return #3 for order #12", "1 × Linen <dress> (Black, M)", "See your order: https://shop.example.test/orders/12");
+        assertThat(approved.getHtmlBody()).contains("Linen &lt;dress&gt;").doesNotContain("<dress>");
+
+        internal("/internal/emails/return", returnEmail("REJECTED", "CARD", ",\"storeNote\":\"Worn items can't come back.\""))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("return-3:REJECTED").orElseThrow().getTextBody())
+                .contains("can't accept it", "Reason: Worn items can't come back.");
+
+        internal("/internal/emails/return", returnEmail("REFUNDED", "CARD", ",\"refund\":40.00")).andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("return-3:REFUNDED").orElseThrow().getTextBody())
+                .contains("We've refunded $40.00 to your card.");
+        emails.delete(emails.findByDedupeKey("return-3:REFUNDED").orElseThrow());
+        internal("/internal/emails/return", returnEmail("REFUNDED", "CASH_ON_DELIVERY", ",\"refund\":40.00"))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("return-3:REFUNDED").orElseThrow().getTextBody())
+                .contains("we'll pay back $40.00 in cash or by bank transfer");
+
+        internal("/internal/emails/return", returnEmail("REFUNDED", "CARD", "").replace("\"items\":[{", "\"items\":[],\"x\":[{"))
+                .andExpect(status().isBadRequest());
+        outbox.sendDue();
+        verify(transport, times(3)).send(any());
     }
 
     @Test

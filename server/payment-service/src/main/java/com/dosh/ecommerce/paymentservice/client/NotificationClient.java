@@ -35,6 +35,17 @@ public class NotificationClient {
     public record Address(String line1, String line2, String city, String state, String zip) {
     }
 
+    /** event: APPROVED, REJECTED or REFUNDED. */
+    public record ReturnEmail(String key, String to, String event, ReturnDetails details) {
+    }
+
+    public record ReturnDetails(Long returnId, Long orderId, String firstName, List<ReturnItem> items, String storeNote,
+                                BigDecimal refund, String currency, String paymentMethod) {
+    }
+
+    public record ReturnItem(String name, String brand, String option, int quantity) {
+    }
+
     private final RestClient rest;
     private final String internalKey;
 
@@ -45,6 +56,21 @@ public class NotificationClient {
         factory.setReadTimeout(Duration.ofSeconds(5));
         this.rest = builder.clone().baseUrl(baseUrl.replaceAll("/+$", "")).requestFactory(factory).build();
         this.internalKey = internalKey == null ? "" : internalKey.trim();
+    }
+
+    /** False if notification-service could not take the email; ReturnService asks again later. */
+    public boolean returnEmail(ReturnEmail email) {
+        if (internalKey.isEmpty()) {
+            return false;
+        }
+        try {
+            rest.post().uri("/internal/emails/return").header("X-Internal-Api-Key", internalKey)
+                    .body(email).retrieve().toBodilessEntity();
+            return true;
+        } catch (RestClientException e) {
+            log.warn("Could not hand email {} to notification-service (will retry): {}", email.key(), e.getMessage());
+            return false;
+        }
     }
 
     /** False if notification-service could not take the email; OrderEvents asks again later. */

@@ -38,6 +38,31 @@ export const paymentApi = api.injectEndpoints({
     }),
     getSalesStats: build.query({ query: (params) => `payment/admin/stats${toQuery(params)}`, providesTags: ['AdminOrders'] }),
 
+    // returns
+    getOrderReturns: build.query({ query: (orderId) => `payment/orders/${orderId}/returns`, providesTags: ['Returns'] }),
+    requestReturn: build.mutation({
+      query: ({ orderId, body }) => ({ url: `payment/orders/${orderId}/returns`, method: 'POST', body }),
+      invalidatesTags: ['Returns', 'AdminReturns'],
+    }),
+    withdrawReturn: build.mutation({
+      query: ({ orderId, returnId }) => ({ url: `payment/orders/${orderId}/returns/${returnId}/withdraw`, method: 'POST' }),
+      invalidatesTags: ['Returns', 'AdminReturns'],
+    }),
+    getAdminReturns: build.query({ query: (params) => `payment/admin/returns${toQuery(params)}`, providesTags: ['AdminReturns'] }),
+    getAdminReturnCounts: build.query({ query: () => 'payment/admin/returns/counts', providesTags: ['AdminReturns'] }),
+    getAdminReturn: build.query({ query: (id) => `payment/admin/returns/${id}`, providesTags: ['AdminReturns'] }),
+    approveReturn: build.mutation({
+      query: ({ id, body }) => ({ url: `payment/admin/returns/${id}/approve`, method: 'POST', body }),
+      invalidatesTags: ['AdminReturns', 'Returns'],
+    }),
+    rejectReturn: build.mutation({
+      query: ({ id, body }) => ({ url: `payment/admin/returns/${id}/reject`, method: 'POST', body }),
+      invalidatesTags: ['AdminReturns', 'Returns'],
+    }),
+    refundReturn: build.mutation({
+      query: ({ id, body }) => ({ url: `payment/admin/returns/${id}/refund`, method: 'POST', body }),
+      invalidatesTags: ['AdminReturns', 'Returns', 'AdminOrders', 'Orders', 'AdminProducts', 'Catalog'],
+    }),
   }),
 });
 
@@ -46,4 +71,7 @@ export const {
   useGetMyOrdersQuery, useGetMyOrderQuery, useCancelMyOrderMutation,
   useGetAdminOrdersQuery, useGetAdminOrderQuery, useUpdateFulfillmentMutation, useRefundOrderMutation,
   useCancelOrderMutation, useRecordCashReceivedMutation, useGetSalesStatsQuery,
+  useGetOrderReturnsQuery, useRequestReturnMutation, useWithdrawReturnMutation,
+  useGetAdminReturnsQuery, useGetAdminReturnCountsQuery, useGetAdminReturnQuery,
+  useApproveReturnMutation, useRejectReturnMutation, useRefundReturnMutation,
 } = paymentApi;

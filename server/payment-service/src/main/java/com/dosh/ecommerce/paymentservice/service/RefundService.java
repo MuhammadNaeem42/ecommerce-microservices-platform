@@ -34,6 +34,11 @@ public class RefundService {
 
     /** Refunds amountCents (null = everything not refunded yet) and returns the amount refunded. */
     public long refund(Long orderId, Long amountCents, String reason, String actor) {
+        return refund(orderId, amountCents, reason, actor, null);
+    }
+
+    /** returnId: the customer return this pays for, recorded on the refund. */
+    public long refund(Long orderId, Long amountCents, String reason, String actor, Long returnId) {
         OrderRefund pending = tx.execute(status -> {
             CustomerOrder order = orders.findById(orderId)
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found."));
@@ -49,7 +54,9 @@ public class RefundService {
                 throw new ApiException(HttpStatus.BAD_REQUEST,
                         "You can refund at most " + Money.fromCents(refundable) + " " + order.getCurrency().toUpperCase() + ".");
             }
-            return refunds.save(new OrderRefund(order, amount, blankToNull(reason), actor));
+            OrderRefund refund = new OrderRefund(order, amount, blankToNull(reason), actor);
+            refund.setReturnId(returnId);
+            return refunds.save(refund);
         });
 
         if (orders.findById(orderId).orElseThrow().isCashOnDelivery()) {

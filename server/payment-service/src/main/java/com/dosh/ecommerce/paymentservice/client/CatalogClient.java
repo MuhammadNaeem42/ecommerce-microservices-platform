@@ -103,6 +103,26 @@ public class CatalogClient {
         }
     }
 
+    public enum RestockOutcome { DONE, REFUSED, UNAVAILABLE }
+
+    /** Puts returned items back in stock (idempotent per return). REFUSED: more than the order took. */
+    public RestockOutcome restock(String returnRef, String orderRef, List<StockLine> lines) {
+        if (internalKey.isEmpty()) {
+            return RestockOutcome.UNAVAILABLE;
+        }
+        try {
+            rest.post().uri("/internal/stock/restock").header("X-Internal-Api-Key", internalKey)
+                    .body(Map.of("returnRef", returnRef, "orderRef", orderRef, "items", lines)).retrieve().toBodilessEntity();
+            return RestockOutcome.DONE;
+        } catch (HttpClientErrorException.Conflict e) {
+            log.error("Catalog refused to restock {}: {}", returnRef, e.getResponseBodyAsString());
+            return RestockOutcome.REFUSED;
+        } catch (RestClientException e) {
+            log.warn("Could not restock {} (will retry): {}", returnRef, e.getMessage());
+            return RestockOutcome.UNAVAILABLE;
+        }
+    }
+
     /** Returns the order's stock (idempotent). Returns false if the catalog could not be reached. */
     public boolean release(String orderRef) {
         if (internalKey.isEmpty()) {

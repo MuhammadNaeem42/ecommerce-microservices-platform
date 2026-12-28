@@ -17,6 +17,7 @@ import CheckroomOutlined from '@mui/icons-material/CheckroomOutlined';
 import CategoryOutlined from '@mui/icons-material/CategoryOutlined';
 import ViewCarouselOutlined from '@mui/icons-material/ViewCarouselOutlined';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
+import AssignmentReturnOutlined from '@mui/icons-material/AssignmentReturnOutlined';
 import PeopleOutlined from '@mui/icons-material/PeopleOutlined';
 import RateReviewOutlined from '@mui/icons-material/RateReviewOutlined';
 import SellOutlined from '@mui/icons-material/SellOutlined';
@@ -30,6 +31,7 @@ const WIDTH = 232;
 const NAV = [
   { to: '/admin', label: 'Dashboard', icon: <InsightsOutlined />, end: true },
   { to: '/admin/orders', label: 'Orders', icon: <ReceiptLongOutlined /> },
+  { to: '/admin/returns', label: 'Returns', icon: <AssignmentReturnOutlined /> },
   { to: '/admin/products', label: 'Products', icon: <CheckroomOutlined /> },
   { to: '/admin/catalog', label: 'Catalog setup', icon: <CategoryOutlined /> },
   { to: '/admin/homepage', label: 'Homepage', icon: <ViewCarouselOutlined /> },

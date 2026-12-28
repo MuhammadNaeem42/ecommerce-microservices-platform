@@ -14,6 +14,7 @@ import { useGetMyOrderQuery, useGetMyOrdersQuery } from '../api/paymentApi';
 import { errorMessage } from '../api/api';
 import CancelOrderButton from '../components/CancelOrderButton';
 import EmptyState from '../components/EmptyState';
+import OrderReturns from '../components/OrderReturns';
 import OrderSummary from '../components/OrderSummary';
 import { FulfillmentChip } from '../components/StatusChip';
 import { money, shortDate } from '../utils/format';
@@ -31,7 +32,8 @@ export function OrderDetailPage() {
           <Typography variant="h1" sx={{ mb: 0.5, fontSize: { xs: '2rem', md: '2.5rem' } }}>Order #{order.orderId}</Typography>
           <Typography sx={{ color: 'text.secondary', mb: 3 }}>Placed {shortDate(order.createdAt)}</Typography>
           <OrderSummary order={order} />
-          <Box sx={{ mt: 4 }}><CancelOrderButton order={order} /></Box>
+          {order.cancellable && <Box sx={{ mt: 4 }}><CancelOrderButton order={order} /></Box>}
+          <OrderReturns order={order} />
         </>
       )}
     </Container>
@@ -67,7 +69,14 @@ export default function OrdersPage() {
           </AccordionSummary>
           <AccordionDetails>
             <OrderSummary order={o} />
-            {o.cancellable && <Box sx={{ mt: 3 }}><CancelOrderButton order={o} /></Box>}
+            {(o.cancellable || o.fulfillmentStatus === 'DELIVERED') && (
+              <Box sx={{ mt: 3, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                {o.cancellable && <CancelOrderButton order={o} />}
+                {o.fulfillmentStatus === 'DELIVERED' && (
+                  <Button variant="outlined" component={RouterLink} to={`/orders/${o.orderId}`}>Returns</Button>
+                )}
+              </Box>
+            )}
           </AccordionDetails>
         </Accordion>
       ))}

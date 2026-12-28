@@ -121,8 +121,9 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
 ### Emails and forgotten passwords
 
 - Customers get an email when their order is confirmed (cash on delivery orders when placed, card orders once
-  paid), when it ships (with the carrier and tracking number, if the admin entered them) and when it is
-  cancelled (with the refund, if any). Orders placed before this version are not emailed.
+  paid), when it ships (with the carrier and tracking number, if the admin entered them), when it is cancelled
+  (with the refund, if any), and when a return is approved, rejected or refunded. Orders placed before this
+  version are not emailed.
 - **Forgot password?** on the sign-in page emails a link to choose a new password. A link works once, for 30
   minutes, and asking again within a minute sends nothing new. The page answers the same whether or not the
   email has an account, so it cannot be used to find out who shops here, and nginx limits how often an address
@@ -145,6 +146,24 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
 - At checkout, signed-in customers start from their default address and can switch to another saved one; the
   form stays editable. A new address can be saved for next time with one tick (ticked for the first one).
 - Changing the name issues a new sign-in token, since reviews show the name from it ("First L.").
+
+### Returns
+
+- On a delivered order, **My orders** shows a **Returns** section: the customer picks the items and how many,
+  gives a reason and an optional note, and can see each request's state or withdraw it until it is refunded.
+  Returns are open for `RETURN_WINDOW_DAYS` (default 30) after delivery, one request at a time per order, and
+  only for what has not already been returned. A cash order opens for returns once the cash is recorded.
+- **Admin → Returns** lists requests (new, approved and waiting for the items, refunding) and opens each one.
+  The admin approves it with instructions for sending the items back, or rejects it with a reason; both are
+  emailed to the customer. Once the items arrive, the admin refunds them: the suggested amount is the items'
+  share of what was paid after any discount, without delivery, and can be changed (0 if nothing is due).
+  Card orders are refunded through Stripe; for cash orders the refund is recorded and the store pays it back
+  by hand. The customer is emailed when it is done.
+- Refunding can put the items back in stock. The catalog only accepts as many as the order took and not
+  already given back, once per return, so retries and later cancellations never count an item twice. If the
+  catalog cannot be reached, the stock is retried every minute. A refund that stops half way (for example
+  Stripe failing) leaves the return open, and finishing it never sends money twice.
+- The admin order page lists the order's returns.
 
 ### Saved items, reviews and discount codes
 
@@ -206,6 +225,7 @@ can make other users admins. The dashboard lists what is left to set up before t
 | `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY` | [Stripe dashboard → Developers → API keys](https://dashboard.stripe.com/test/apikeys). Leave empty to run without card payments. |
 | `STRIPE_WEBHOOK_SECRET` (optional) | Signing secret of a webhook endpoint at `<PUBLIC_URL>/api/payment/payment/webhook`, or the value printed by `stripe listen --forward-to localhost:3000/api/payment/payment/webhook` |
 | `COD_ENABLED`, `COD_FEE`, `COD_MAX_ORDER_TOTAL`, `COD_MAX_OPEN_ORDERS` | Cash on delivery: on/off (default on), fee per order (default 0), largest order total (0 = no limit), unpaid cash orders per account (default 3) |
+| `RETURN_WINDOW_DAYS` | Days after delivery that customers can ask for a return (default 30) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS` (optional) | Your mail provider's SMTP server, for example port 587 with `SMTP_AUTH=true` and `SMTP_STARTTLS=true`. Left empty, emails go to the Mailpit test mailbox. |
 | `MAIL_FROM` | Sender address of customer emails; your mail provider must allow it |
 | `MAILPIT_PORT` | Port of the Mailpit test mailbox, opened on this computer only (default 8025) |
@@ -254,7 +274,8 @@ when stock runs out after payment, partial and full refunds, idempotent stock re
 access rules, image upload validation, BCrypt with the upgrade of legacy MD5 hashes, Google sign-in, the
 bag's stock and price syncing, stock per size and colour, safe redirects after sign-in, password reset links
 (single use, expiry, no hint whether an email has an account), changing a password and voiding older reset links,
-the address book and its one default, saved addresses at checkout, order emails and their retries, verified-buyer
+the address book and its one default, saved addresses at checkout, order emails and their retries, returns (the
+window, quantities, approval, refunds that are never sent twice, restocking only what the order took), verified-buyer
 reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
 events, ratings, product deletions).
 
@@ -282,10 +303,11 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
 - **Payment** `GET /api/payment/payment/config`, `POST /api/payment/payment/intent`,
   `POST /api/payment/payment/confirm`, `POST /api/payment/payment/cash-on-delivery`,
   `POST /api/payment/payment/webhook`, `GET /api/payment/orders`, `GET /api/payment/orders/{id}`,
-  `POST /api/payment/orders/{id}/cancel`;
+  `POST /api/payment/orders/{id}/cancel`, `GET|POST /orders/{id}/returns`, `POST /orders/{id}/returns/{returnId}/withdraw`;
   admin: `GET /api/payment/admin/orders`, `GET /admin/orders/{id}`, `PATCH /admin/orders/{id}/fulfillment`,
   `POST /admin/orders/{id}/refunds`, `POST /admin/orders/{id}/cancel`, `POST /admin/orders/{id}/cash-received`,
-  `GET /admin/stats`
+  `GET /admin/stats`, `GET /admin/returns` (`status`, `orderId`, `q`), `GET /admin/returns/counts`,
+  `GET /admin/returns/{id}`, `POST /admin/returns/{id}/approve|reject|refund`
 - **Seller** `POST /api/seller/sellers`, `GET /sellers/me`, `GET|PUT /sellers/{id}`, `GET|POST /sellers/{id}/reviews`,
   `GET|POST /sellers/{id}/messages`, `GET /sellers/{id}/notifications`, `POST /sellers/{id}/notifications`
   (internal key)

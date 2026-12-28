@@ -399,6 +399,58 @@ class CatalogApiTest {
         as(admin, get("/admin/products")).andExpect(jsonPath("$.total").value(3));
     }
 
+    private ResultActions restock(String returnRef, String orderRef, String items) throws Exception {
+        return mvc.perform(post("/internal/stock/restock").header("X-Internal-Api-Key", "internal-test-key")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"returnRef\":\"%s\",\"orderRef\":\"%s\",\"items\":%s}".formatted(returnRef, orderRef, items)));
+    }
+
+    @Test
+    void returnedItemsGoBackInStockOnceAndNeverMoreThanTheOrderTook() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Tops", false);
+        long brand = taxonomy("brands", "Acme", false);
+        long tee = create("/admin/products", productJson("Cotton Tee", brand, dept, cat, """
+                [{"color":"Black","size":"M","stock":3},{"color":"Black","size":"L","stock":2}]"""));
+        long scarf = product("Plain Scarf", brand, dept, cat, "12.00", 5, true);
+        String body = as(admin, get("/admin/products/" + tee)).andReturn().getResponse().getContentAsString();
+        int m = JsonPath.read(body, "$.variants[0].id");
+
+        reserve("order-7", "[{\"productId\":%d,\"variantId\":%d,\"quantity\":2},{\"productId\":%d,\"quantity\":3}]"
+                .formatted(tee, m, scarf)).andExpect(status().isOk());
+        String oneM = "[{\"productId\":%d,\"variantId\":%d,\"quantity\":1}]".formatted(tee, m);
+
+        // no stock was taken for an unknown order; more than the order took is refused, and changes nothing
+        restock("return-1", "order-unknown", oneM).andExpect(status().isConflict());
+        restock("return-1", "order-7", "[{\"productId\":%d,\"quantity\":4}]".formatted(scarf))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.details['" + scarf + "']").value("Returning 4, but only 3 can still come back"));
+
+        for (int i = 0; i < 2; i++) { // a retry adds nothing twice
+            restock("return-1", "order-7", oneM).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("RESTOCKED"));
+        }
+        mvc.perform(get("/products/" + tee))
+                .andExpect(jsonPath("$.stock").value(4))
+                .andExpect(jsonPath("$.variants[0].stock").value(2));
+        as(admin, get("/admin/products/" + tee)).andExpect(jsonPath("$.soldCount").value(1));
+
+        // the second M is all that is left of that line
+        restock("return-2", "order-7", "[{\"productId\":%d,\"variantId\":%d,\"quantity\":2}]".formatted(tee, m))
+                .andExpect(status().isConflict());
+
+        // cancelling the order later gives back only what was not returned already
+        release("order-7");
+        mvc.perform(get("/products/" + tee))
+                .andExpect(jsonPath("$.stock").value(5))
+                .andExpect(jsonPath("$.variants[0].stock").value(3));
+        mvc.perform(get("/products/" + scarf)).andExpect(jsonPath("$.stock").value(5));
+        as(admin, get("/admin/products/" + tee)).andExpect(jsonPath("$.soldCount").value(0));
+
+        // after the release there is nothing left to restock
+        restock("return-3", "order-7", oneM).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ALREADY_RELEASED"));
+        mvc.perform(get("/products/" + tee)).andExpect(jsonPath("$.stock").value(5));
+    }
+
     @Test
     void stockIsTakenFromTheChosenSizeAndColour() throws Exception {
         long dept = taxonomy("departments", "Women", false);

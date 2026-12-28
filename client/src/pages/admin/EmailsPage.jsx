@@ -33,6 +33,9 @@ const KIND = {
   ORDER_SHIPPED: 'Order shipped',
   ORDER_CANCELLED: 'Order cancelled',
   PASSWORD_RESET: 'Password reset',
+  RETURN_APPROVED: 'Return approved',
+  RETURN_REJECTED: 'Return rejected',
+  RETURN_REFUNDED: 'Return refunded',
 };
 const STATUS = {
   PENDING: { label: 'Waiting', color: 'default' },
@@ -41,7 +44,7 @@ const STATUS = {
   EXPIRED: { label: 'Expired', color: 'warning' },
 };
 
-/** "order-12" links to the order. */
+/** "order-12" links to the order (return emails point at their order too). */
 function Reference({ value }) {
   const order = /^order-(\d+)$/.exec(value ?? '');
   if (order) return <Link component={RouterLink} to={`/admin/orders/${order[1]}`}>Order #{order[1]}</Link>;
@@ -142,7 +145,7 @@ export default function EmailsPage() {
   return (
     <>
       <PageHeader title="Emails"
-        description={`Order confirmations, shipping and cancellation notices, and password reset links${summary?.from ? `, sent from ${summary.from}` : ''}. Failed emails are retried for about four hours.`} />
+        description={`Order confirmations, shipping and cancellation notices, return decisions, and password reset links${summary?.from ? `, sent from ${summary.from}` : ''}. Failed emails are retried for about four hours.`} />
       <MailServerNote summary={summary} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2, mb: 3 }}>
         {tile('sent', 'Sent')}

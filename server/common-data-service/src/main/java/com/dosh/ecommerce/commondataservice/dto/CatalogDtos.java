@@ -202,6 +202,11 @@ public final class CatalogDtos {
     public record ReleaseRequest(@NotBlank @Size(max = 64) String orderRef) {
     }
 
+    /** Returned items to put back in stock; returnRef makes the call idempotent. */
+    public record RestockRequest(@NotBlank @Size(max = 64) String returnRef, @NotBlank @Size(max = 64) String orderRef,
+                                 @NotEmpty @Size(max = 100) List<@Valid StockLine> items) {
+    }
+
     public record StockResult(String orderRef, String status) {
     }
 }
