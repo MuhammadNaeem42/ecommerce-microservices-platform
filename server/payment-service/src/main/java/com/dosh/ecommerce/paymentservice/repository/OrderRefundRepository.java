@@ -8,4 +8,6 @@ import java.util.List;
 public interface OrderRefundRepository extends JpaRepository<OrderRefund, Long> {
 
     List<OrderRefund> findByOrderIdOrderByIdAsc(Long orderId);
+
+    List<OrderRefund> findByReturnId(Long returnId);
 }

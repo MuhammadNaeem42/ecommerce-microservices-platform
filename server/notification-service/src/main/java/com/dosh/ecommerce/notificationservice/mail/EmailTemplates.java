@@ -158,6 +158,77 @@ public class EmailTemplates {
         return new RenderedEmail(subject, text.toString(), page(subject, body.toString()));
     }
 
+    // ---- returns ----
+
+    public RenderedEmail returnDecision(ReturnEvent event, ReturnDetails r) {
+        String currency = r.currency() == null || r.currency().isBlank() ? defaultCurrency : r.currency();
+        boolean cash = "CASH_ON_DELIVERY".equals(r.paymentMethod());
+        String hi = "Hi " + (r.firstName() == null || r.firstName().isBlank() ? "there" : r.firstName().trim()) + ",";
+        String note = r.storeNote() == null || r.storeNote().isBlank() ? null : r.storeNote().trim();
+        String link = publicUrl + "/orders/" + r.orderId();
+
+        String subject;
+        List<String> intro = new ArrayList<>();
+        switch (event) {
+            case APPROVED -> {
+                subject = "Your return for order #" + r.orderId() + " is approved";
+                intro.add("We've approved your return. Please send the items below back to us; we'll refund you once they arrive.");
+                if (note != null) {
+                    intro.add("How to send them back: " + note);
+                }
+            }
+            case REJECTED -> {
+                subject = "We can't accept your return for order #" + r.orderId();
+                intro.add("We've looked at your return request and can't accept it.");
+                if (note != null) {
+                    intro.add("Reason: " + note);
+                }
+            }
+            case REFUNDED -> {
+                subject = "Your return for order #" + r.orderId() + " is complete";
+                intro.add("We've received your returned items.");
+                if (!positive(r.refund())) {
+                    intro.add("No refund was due for this return.");
+                } else if (cash) {
+                    intro.add("You paid in cash, so we'll pay back " + money(r.refund(), currency)
+                            + " in cash or by bank transfer. We'll be in touch to arrange it.");
+                } else {
+                    intro.add("We've refunded " + money(r.refund(), currency)
+                            + " to your card. Refunds usually show up within 5 to 10 business days.");
+                }
+            }
+            default -> throw new IllegalArgumentException("Unknown return event " + event);
+        }
+
+        StringBuilder text = new StringBuilder(hi).append("\n\n");
+        intro.forEach(line -> text.append(line).append("\n"));
+        text.append("\nReturn #").append(r.returnId()).append(" for order #").append(r.orderId()).append("\n");
+        for (ReturnItem i : r.items()) {
+            text.append("  ").append(i.quantity()).append(" × ").append(i.name())
+                    .append(i.option() == null || i.option().isBlank() ? "" : " (" + i.option() + ")").append("\n");
+        }
+        text.append("\nSee your order: ").append(link).append("\n\n").append(storeName).append("\n");
+
+        StringBuilder rows = new StringBuilder();
+        for (ReturnItem i : r.items()) {
+            rows.append("<tr><td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE).append("\">")
+                    .append("<strong>").append(esc(i.name())).append("</strong>")
+                    .append(i.option() == null || i.option().isBlank() ? ""
+                            : "<br><span style=\"color:" + MUTED + "\">" + esc(i.option()) + "</span>")
+                    .append("</td><td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE)
+                    .append(";text-align:right;vertical-align:top;color:").append(MUTED).append("\">× ")
+                    .append(i.quantity()).append("</td></tr>");
+        }
+        StringBuilder body = new StringBuilder(p(esc(hi)));
+        intro.forEach(line -> body.append(p(esc(line))));
+        body.append("<h2 style=\"font-size:18px;margin:24px 0 8px\">Return #").append(r.returnId())
+                .append(" for order #").append(r.orderId()).append("</h2>")
+                .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\">")
+                .append(rows).append("</table>")
+                .append(button(link, "See your order"));
+        return new RenderedEmail(subject, text.toString(), page(subject, body.toString()));
+    }
+
     // ---- password reset ----
 
     public RenderedEmail passwordReset(String firstName, String token, Instant expiresAt) {

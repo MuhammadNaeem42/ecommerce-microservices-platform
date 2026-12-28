@@ -28,6 +28,7 @@ import { errorMessage, fieldErrors } from '../../api/api';
 import OrderSummary from '../../components/OrderSummary';
 import { dateTime, fulfillmentStatus, money } from '../../utils/format';
 import { ConfirmDialog, PageHeader } from './common';
+import { OrderReturnsPanel } from './ReturnsPage';
 import { useToast } from './helpers';
 
 const SHIPPABLE = ['UNFULFILLED', 'PROCESSING', 'SHIPPED', 'DELIVERED'];
@@ -204,6 +205,7 @@ export default function AdminOrderDetailPage() {
             {order.shippedAt && <Typography variant="body2" sx={{ color: 'text.secondary', mt: 2 }}>Shipped {dateTime(order.shippedAt)}</Typography>}
             {order.deliveredAt && <Typography variant="body2" sx={{ color: 'text.secondary' }}>Delivered {dateTime(order.deliveredAt)}</Typography>}
           </Paper>
+          <OrderReturnsPanel orderId={order.orderId} />
           {order.refunds.length > 0 && (
             <Paper variant="outlined" sx={{ p: 3 }}>
               <Typography variant="h4" component="h2" sx={{ mb: 1 }}>Refunds</Typography>

@@ -57,6 +57,16 @@ public class EmailOutbox {
                 "order-" + r.order().orderId(), false, null));
     }
 
+    public EmailQueued queueReturnEmail(ReturnEmailRequest r) {
+        EmailKind kind = switch (r.event()) {
+            case APPROVED -> EmailKind.RETURN_APPROVED;
+            case REJECTED -> EmailKind.RETURN_REJECTED;
+            case REFUNDED -> EmailKind.RETURN_REFUNDED;
+        };
+        return queue(r.key(), () -> new EmailMessage(r.key(), kind, normalize(r.to()),
+                templates.returnDecision(r.event(), r.details()), "order-" + r.details().orderId(), false, null));
+    }
+
     public EmailQueued queuePasswordReset(PasswordResetEmailRequest r) {
         return queue(r.key(), () -> new EmailMessage(r.key(), EmailKind.PASSWORD_RESET, normalize(r.to()),
                 templates.passwordReset(r.firstName(), r.token(), r.expiresAt()), null, true, r.expiresAt()));

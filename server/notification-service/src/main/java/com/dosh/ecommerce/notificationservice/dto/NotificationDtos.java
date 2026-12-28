@@ -60,6 +60,35 @@ public final class NotificationDtos {
                           @Size(max = 10) String state, @Size(max = 20) String zip) {
     }
 
+    public enum ReturnEvent { APPROVED, REJECTED, REFUNDED }
+
+    /** A decision on a customer's return. key: as for orders, one email per key. */
+    public record ReturnEmailRequest(
+            @NotBlank @Size(max = 120) String key,
+            @NotBlank @Email @Size(max = 254) String to,
+            @NotNull ReturnEvent event,
+            @NotNull @Valid ReturnDetails details) {
+    }
+
+    /**
+     * storeNote: what the store wrote to the customer (how to send the items back, or why the return was turned
+     * down). refund: what was paid back, once refunded. paymentMethod: CARD or CASH_ON_DELIVERY.
+     */
+    public record ReturnDetails(
+            @NotNull Long returnId,
+            @NotNull Long orderId,
+            @Size(max = 60) String firstName,
+            @NotEmpty @Size(max = 100) List<@Valid @NotNull ReturnItem> items,
+            @Size(max = 500) String storeNote,
+            BigDecimal refund,
+            @Size(max = 3) String currency,
+            @NotBlank String paymentMethod) {
+    }
+
+    public record ReturnItem(@NotBlank @Size(max = 255) String name, @Size(max = 255) String brand,
+                             @Size(max = 60) String option, @Min(1) int quantity) {
+    }
+
     /** token: the secret from the reset link; it is only put in the email, never shown to admins. */
     public record PasswordResetEmailRequest(
             @NotBlank @Size(max = 120) String key,

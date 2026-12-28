@@ -23,6 +23,12 @@ public class InternalEmailController {
         return outbox.queueOrderEmail(request);
     }
 
+    @PostMapping("/return")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public EmailQueued returnDecision(@Valid @RequestBody ReturnEmailRequest request) {
+        return outbox.queueReturnEmail(request);
+    }
+
     @PostMapping("/password-reset")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public EmailQueued passwordReset(@Valid @RequestBody PasswordResetEmailRequest request) {

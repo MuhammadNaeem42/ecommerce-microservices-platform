@@ -17,6 +17,7 @@ import com.dosh.ecommerce.paymentservice.gateway.PaymentGateway;
 import com.dosh.ecommerce.paymentservice.gateway.PaymentGateway.*;
 import com.dosh.ecommerce.paymentservice.repository.CustomerOrderRepository;
 import com.dosh.ecommerce.paymentservice.repository.OrderRefundRepository;
+import com.dosh.ecommerce.paymentservice.repository.OrderReturnRepository;
 import com.dosh.ecommerce.paymentservice.service.OrderEvents;
 import com.dosh.ecommerce.paymentservice.service.StockSyncService;
 import io.jsonwebtoken.Jwts;
@@ -62,6 +63,7 @@ class PaymentFlowTest {
     @Autowired private MockMvc mvc;
     @Autowired private CustomerOrderRepository orders;
     @Autowired private OrderRefundRepository refunds;
+    @Autowired private OrderReturnRepository returns;
     @Autowired private StockSyncService stockSync;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private OrderEvents orderEvents;
@@ -76,6 +78,7 @@ class PaymentFlowTest {
 
     @BeforeEach
     void setUp() {
+        returns.deleteAll();
         refunds.deleteAll();
         orders.deleteAll();
         when(gateway.isConfigured()).thenReturn(true);

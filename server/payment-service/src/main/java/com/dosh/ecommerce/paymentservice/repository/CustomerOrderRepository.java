@@ -4,9 +4,11 @@ import com.dosh.ecommerce.paymentservice.entity.CustomerOrder;
 import com.dosh.ecommerce.paymentservice.entity.FulfillmentStatus;
 import com.dosh.ecommerce.paymentservice.entity.PaymentStatus;
 import com.dosh.ecommerce.paymentservice.entity.StockStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -92,4 +94,9 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, Lo
     int markEventsPublished(@Param("id") Long id, @Param("version") long version, @Param("pending") boolean pending,
                             @Param("reco") String reco, @Param("discount") String discount,
                             @Param("emailed") String emailed);
+
+    /** The order row, locked until the transaction ends (one return request at a time per order). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from CustomerOrder o where o.id = :id")
+    Optional<CustomerOrder> lockById(@Param("id") Long id);
 }

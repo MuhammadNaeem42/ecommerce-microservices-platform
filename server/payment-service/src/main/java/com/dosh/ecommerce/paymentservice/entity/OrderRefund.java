@@ -38,6 +38,10 @@ public class OrderRefund {
     /** Admin username, or "system" for automatic refunds. */
     private String createdBy;
 
+    /** The customer return this refund pays for, if any: a return is never refunded twice. */
+    @Column(name = "return_id")
+    private Long returnId;
+
     private Instant createdAt;
 
     protected OrderRefund() {
@@ -63,5 +67,7 @@ public class OrderRefund {
     public String getFailureMessage() { return failureMessage; }
     public void setFailureMessage(String failureMessage) { this.failureMessage = failureMessage; }
     public String getCreatedBy() { return createdBy; }
+    public Long getReturnId() { return returnId; }
+    public void setReturnId(Long returnId) { this.returnId = returnId; }
     public Instant getCreatedAt() { return createdAt; }
 }
