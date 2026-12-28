@@ -7,6 +7,7 @@ import { CardElement, Elements, useElements, useStripe } from '@stripe/react-str
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Checkbox from '@mui/material/Checkbox';
 import CircularProgress from '@mui/material/CircularProgress';
 import Container from '@mui/material/Container';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -22,11 +23,13 @@ import {
   useConfirmPaymentMutation, useCreatePaymentIntentMutation, useGetPaymentConfigQuery, usePlaceCashOrderMutation,
 } from '../api/paymentApi';
 import { useCheckDiscountMutation } from '../api/discountsApi';
+import { useAddAddressMutation, useGetAddressesQuery } from '../api/authApi';
 import { errorMessage, fieldErrors } from '../api/api';
 import { selectUser } from '../app/authSlice';
 import { clearBag, selectBagItems, selectBagSubtotal, variantLabel } from '../app/bagSlice';
 import ProductImage from '../components/ProductImage';
 import { money, US_STATES } from '../utils/format';
+import { ADDRESS_KEYS, pickAddress, sameAddress, shortAddress } from '../utils/address';
 import { palette } from '../theme';
 
 const stripeByKey = new Map();
@@ -115,7 +118,23 @@ function DiscountField({ items, email, applied, onApplied }) {
   );
 }
 
-function CheckoutForm({ config, items, subtotal, onPlaced }) {
+const MAX_SAVED_ADDRESSES = 10;
+
+/** Saved addresses to start from; choosing one fills in the form, which stays editable. */
+function SavedAddressChooser({ addresses, chosen, onChoose }) {
+  return (
+    <RadioGroup value={String(chosen)} onChange={(e) => onChoose(e.target.value)} aria-label="Saved addresses" sx={{ mb: 2.5 }}>
+      {addresses.map((a) => (
+        <FormControlLabel key={a.id} value={String(a.id)} control={<Radio />} sx={optionSx(String(chosen) === String(a.id))}
+          label={<OptionText title={a.label || `${a.firstName} ${a.lastName}`} detail={shortAddress(a)} />} />
+      ))}
+      <FormControlLabel value="new" control={<Radio />} sx={optionSx(chosen === 'new')}
+        label={<OptionText title="A different address" detail="Fill in the form below." />} />
+    </RadioGroup>
+  );
+}
+
+function CheckoutForm({ config, items, subtotal, onPlaced, savedAddresses }) {
   const stripe = useStripe();
   const elements = useElements();
   const navigate = useNavigate();
@@ -124,6 +143,10 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
   const [createIntent] = useCreatePaymentIntentMutation();
   const [confirmPayment] = useConfirmPaymentMutation();
   const [placeCashOrder] = usePlaceCashOrderMutation();
+  const [addAddress] = useAddAddressMutation();
+  const startAddress = savedAddresses.find((a) => a.isDefault) ?? savedAddresses[0] ?? null;
+  const [chosenAddress, setChosenAddress] = useState(startAddress ? startAddress.id : 'new');
+  const [saveAddress, setSaveAddress] = useState(savedAddresses.length === 0);
   const cardEnabled = config.enabled;
   const cod = config.cashOnDelivery;
   const codEnabled = Boolean(cod?.enabled);
@@ -139,10 +162,11 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
   const discount = appliedCode?.itemsKey === itemsKey ? appliedCode : null;
   const setDiscount = (data) => setAppliedCode(data ? { ...data, itemsKey } : null);
 
-  const { control, handleSubmit, setError, formState: { errors } } = useForm({
+  const { control, handleSubmit, setError, setValue, clearErrors, formState: { errors } } = useForm({
     defaultValues: {
       firstName: user?.firstName ?? '', lastName: user?.lastName ?? '', email: user?.email ?? '', phoneNumber: '',
       addressLine1: '', addressLine2: '', city: '', stateCode: '', zipCode: '',
+      ...(startAddress ? Object.fromEntries(ADDRESS_KEYS.map((k) => [k, startAddress[k] ?? ''])) : {}),
       shippingOption: config.shippingOptions[0]?.id ?? '',
       paymentMethod: cardEnabled ? 'CARD' : 'CASH_ON_DELIVERY',
     },
@@ -150,6 +174,26 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
   const shippingId = useWatch({ control, name: 'shippingOption' });
   const email = useWatch({ control, name: 'email' });
   const method = useWatch({ control, name: 'paymentMethod' });
+  const addressValues = useWatch({ control, name: ADDRESS_KEYS });
+  const typedAddress = Object.fromEntries(ADDRESS_KEYS.map((k, i) => [k, addressValues[i]]));
+  const offerToSave = Boolean(user) && savedAddresses.length < MAX_SAVED_ADDRESSES
+    && !savedAddresses.some((a) => sameAddress(a, typedAddress));
+
+  const chooseAddress = (value) => {
+    const saved = savedAddresses.find((a) => String(a.id) === value);
+    setChosenAddress(saved ? saved.id : 'new');
+    ADDRESS_KEYS.forEach((k) => {
+      const fresh = k === 'firstName' ? user?.firstName : k === 'lastName' ? user?.lastName : '';
+      setValue(k, (saved ? saved[k] : fresh) ?? '');
+    });
+    clearErrors(ADDRESS_KEYS);
+  };
+
+  /** Keeps a new address in the address book once the order is placed (never holds up the order). */
+  const rememberAddress = async (address) => {
+    if (!offerToSave || !saveAddress) return;
+    await addAddress({ ...pickAddress(address), label: null, isDefault: savedAddresses.length === 0 });
+  };
   const shipping = config.shippingOptions.find((o) => o.id === shippingId);
   const codFee = Number(cod?.fee ?? 0);
   const cash = method === 'CASH_ON_DELIVERY';
@@ -186,6 +230,7 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
       showErrors(result.error, address);
       return;
     }
+    await rememberAddress(address);
     onPlaced();
     await navigate('/order-confirmation', { replace: true, state: { order: result.data, orderId: result.data.orderId } });
     dispatch(clearBag());
@@ -244,6 +289,7 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
 
       const confirmed = await confirmPayment({ orderId, paymentIntentId });
       pending.current = null;
+      await rememberAddress(address);
       onPlaced();
       await navigate('/order-confirmation', { replace: true, state: { order: confirmed.data ?? null, orderId } });
       dispatch(clearBag());
@@ -266,6 +312,9 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
       sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 380px' }, gap: { xs: 4, md: 6 }, alignItems: 'start' }}>
       <Box>
         <Typography variant="h3" component="h2" sx={{ mb: 2 }}>Delivery address</Typography>
+        {savedAddresses.length > 0 && (
+          <SavedAddressChooser addresses={savedAddresses} chosen={chosenAddress} onChoose={chooseAddress} />
+        )}
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
           {ADDRESS_FIELDS.map((f) => (
             <Box key={f.name} sx={{ gridColumn: f.half ? 'auto' : '1 / -1' }}>
@@ -287,6 +336,10 @@ function CheckoutForm({ config, items, subtotal, onPlaced }) {
           </Box>
         </Box>
         <Typography variant="body2" sx={{ mt: 1.5, color: 'text.secondary' }}>We deliver within the United States.</Typography>
+        {offerToSave && (
+          <FormControlLabel sx={{ mt: 1 }} label="Save this address to my account for next time"
+            control={<Checkbox checked={saveAddress} onChange={(e) => setSaveAddress(e.target.checked)} />} />
+        )}
 
         <Typography variant="h3" component="h2" sx={{ mt: 5, mb: 1.5 }}>Delivery</Typography>
         <Controller name="shippingOption" control={control}
@@ -396,6 +449,9 @@ export default function CheckoutPage() {
   const items = useSelector(selectBagItems);
   const subtotal = useSelector(selectBagSubtotal);
   const { data: config, isLoading, error } = useGetPaymentConfigQuery();
+  const user = useSelector(selectUser);
+  // signed-in customers start from their saved addresses (if that fails, they simply type one)
+  const { data: savedAddresses, isLoading: addressesLoading } = useGetAddressesQuery(undefined, { skip: !user });
   const stripePromise = useMemo(() => (config?.enabled ? stripeFor(config.publishableKey) : null), [config]);
   const canPay = config && (config.enabled || config.cashOnDelivery?.enabled);
   // Set once an order is placed: the bag is emptied on the way to the confirmation page, and that must not
@@ -408,15 +464,16 @@ export default function CheckoutPage() {
   return (
     <Container maxWidth="lg" sx={{ pt: { xs: 3, md: 5 } }}>
       <Typography variant="h1" sx={{ mb: 4, fontSize: { xs: '2rem', md: '2.5rem' } }}>Checkout</Typography>
-      {isLoading && <Skeleton variant="rectangular" height={420} />}
+      {(isLoading || (user && addressesLoading)) && <Skeleton variant="rectangular" height={420} />}
       {error && <Alert severity="error">{errorMessage(error)}</Alert>}
       {config && !canPay && (
         <Alert severity="info">Payments are not set up on this store yet, so orders cannot be placed. Your bag is saved.</Alert>
       )}
-      {canPay && (
+      {canPay && !(user && addressesLoading) && (
         // Elements accepts no Stripe instance, which is the case when only cash on delivery is offered.
         <Elements stripe={stripePromise}>
-          <CheckoutForm config={config} items={items} subtotal={subtotal} onPlaced={() => setPlaced(true)} />
+          <CheckoutForm config={config} items={items} subtotal={subtotal} onPlaced={() => setPlaced(true)}
+            savedAddresses={savedAddresses ?? []} />
         </Elements>
       )}
     </Container>

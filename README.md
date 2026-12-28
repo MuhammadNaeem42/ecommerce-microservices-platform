@@ -4,8 +4,8 @@ An online clothing store built as Spring Boot microservices with a React front e
 The store starts empty: admins create departments, categories, brands and products (with uploaded photos),
 set prices, sizes, colours and stock, and arrange the home page. Customers browse, filter (by size and
 colour too) and search the catalog, keep a bag, save products for later, sign in with a password or with
-Google (and reset a forgotten password by email), and pay by card through Stripe or in cash on delivery, with
-discount codes. They get recommendations from real orders and from what they viewed, an email when an order
+Google (and reset a forgotten password by email), keep their name, password and delivery addresses up to date,
+and pay by card through Stripe or in cash on delivery, with discount codes. They get recommendations from real orders and from what they viewed, an email when an order
 is confirmed, shipped or cancelled, can cancel an order until it is being prepared, and can rate and review
 what was delivered to them. Admins ship, refund and cancel orders, record cash payments, create discount
 codes, moderate reviews, manage user accounts, see every email sent and follow sales on a dashboard.
@@ -26,7 +26,7 @@ when an order is placed.
 | Service | Port (internal) | Own data | What it does |
 |---|---|---|---|
 | `web` (React + nginx) | 80, published as `WEB_PORT` (3000) | – | Storefront and admin panel; proxies `/api/<service>/` to the services below |
-| `authentication-service` | 7000 | MySQL `auth_db` | Sign-up, password sign-in (BCrypt), Google sign-in, password reset links, JWTs, admin user management |
+| `authentication-service` | 7000 | MySQL `auth_db` | Sign-up, password sign-in (BCrypt), Google sign-in, password reset links, profiles and saved addresses, JWTs, admin user management |
 | `common-data-service` (catalog) | 9000 | MySQL `catalog_db`, Redis, disk volume | Catalog, filters, home page, banners, image uploads, stock reservations, similar-product suggestions |
 | `payment-service` (orders) | 9050 | MySQL `order_db` | Checkout with Stripe or cash on delivery, orders, fulfilment, refunds, cancellations, sales stats |
 | `review-service` | 9120 | MySQL `review_db` | Ratings and reviews by customers who received the product, moderation |
@@ -135,6 +135,17 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
 - With the default settings, emails go to **Mailpit**, a test mailbox at http://localhost:8025 (open on the
   server only) that keeps them and delivers nothing. Fill in the `SMTP_*` settings to email customers.
 
+### Your account
+
+- **Your account** (account menu → My account) lets customers change their name, change their password (the
+  current one is needed, and nginx limits tries per address) and keep up to 10 delivery addresses. Email and
+  username stay as they are.
+- Customers who signed up with Google have no password; the page offers to email them a link to choose one,
+  after which they can sign in either way.
+- At checkout, signed-in customers start from their default address and can switch to another saved one; the
+  form stays editable. A new address can be saved for next time with one tick (ticked for the first one).
+- Changing the name issues a new sign-in token, since reviews show the name from it ("First L.").
+
 ### Saved items, reviews and discount codes
 
 - **Saved items**: signed-in customers tap the heart on a product to keep it on their Saved page (up to 200).
@@ -242,7 +253,8 @@ They cover, among other things: server-side pricing, declined cards followed by 
 when stock runs out after payment, partial and full refunds, idempotent stock reservation and release, admin
 access rules, image upload validation, BCrypt with the upgrade of legacy MD5 hashes, Google sign-in, the
 bag's stock and price syncing, stock per size and colour, safe redirects after sign-in, password reset links
-(single use, expiry, no hint whether an email has an account), order emails and their retries, verified-buyer
+(single use, expiry, no hint whether an email has an account), changing a password and voiding older reset links,
+the address book and its one default, saved addresses at checkout, order emails and their retries, verified-buyer
 reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
 events, ratings, product deletions).
 
@@ -251,7 +263,8 @@ events, ratings, product deletions).
 Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
 
 - **Auth** `GET /api/auth/auth/config`, `POST /api/auth/auth/signup`, `POST /api/auth/auth/login`,
-  `POST /api/auth/auth/google`, `GET /api/auth/auth/me`, `POST /api/auth/auth/password/forgot`,
+  `POST /api/auth/auth/google`, `GET|PATCH /api/auth/auth/me`, `POST /auth/me/password`,
+  `GET|POST /auth/me/addresses`, `PUT|DELETE /auth/me/addresses/{id}`, `POST /api/auth/auth/password/forgot`,
   `POST /api/auth/auth/password/reset`; admin: `GET /api/auth/admin/users`,
   `GET /api/auth/admin/users/stats`, `PATCH /api/auth/admin/users/{id}`
 - **Catalog** `GET /api/catalog/home`, `/navigation`, `/products` (filters `department`, `category`, `brand`,

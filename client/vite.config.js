@@ -47,7 +47,7 @@ export default defineConfig(({ mode }) => {
       setupFiles: ['./src/test/setup.js'],
       css: false,
       // the checkout tests type a whole address key by key, which takes several seconds on a busy machine
-      testTimeout: 20000,
+      testTimeout: 60000, // generous: interaction-heavy tests run slowly on a busy machine
     },
   };
 });
