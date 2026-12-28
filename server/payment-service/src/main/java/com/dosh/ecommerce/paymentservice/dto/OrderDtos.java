@@ -96,6 +96,32 @@ public final class OrderDtos {
                             Instant cancelledAt, boolean cancellable) {
     }
 
+    // ---- tracking without an account ----
+
+    public record TrackOrderRequest(
+            @NotNull(message = "Enter your order number") @Min(value = 1, message = "Enter your order number") Long orderNumber,
+            @NotBlank(message = "Enter the email you ordered with") @Email(message = "Enter a valid email")
+            @Size(max = 254) String email) {
+        public TrackOrderRequest {
+            email = email == null ? null : email.strip();   // pasted with spaces around it
+        }
+    }
+
+    /** option: colour and size, e.g. "Black, M". */
+    public record TrackedItem(String productName, String brand, String imageUrl, String option, int quantity) {
+    }
+
+    /**
+     * What anyone with the order number and email may see: the state and the items, but only the town it goes
+     * to, never the street, phone or card. accountOrder: placed while signed in, so My orders shows the rest.
+     */
+    public record TrackedOrder(Long orderId, String paymentStatus, String paymentMethod, String fulfillmentStatus,
+                               List<TrackedItem> items, BigDecimal total, BigDecimal refunded, String currency,
+                               String deliveryType, String city, String stateCode, String carrier,
+                               String trackingNumber, String cancelReason, Instant createdAt, Instant paidAt,
+                               Instant shippedAt, Instant deliveredAt, Instant cancelledAt, boolean accountOrder) {
+    }
+
     public record OrderRow(Long orderId, String customer, String email, String paymentStatus,
                            String paymentMethod, String fulfillmentStatus, int itemCount, BigDecimal total, BigDecimal refunded,
                            Instant createdAt) {

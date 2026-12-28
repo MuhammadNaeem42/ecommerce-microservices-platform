@@ -165,6 +165,24 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   Stripe failing) leaves the return open, and finishing it never sends money twice.
 - The admin order page lists the order's returns.
 
+### Tracking, back in stock and size guides
+
+- **Track an order** (footer link, and the button on a guest's order confirmation) shows where an order is
+  from its number and the email it was placed with: the steps so far, the carrier and tracking number, the
+  items, the total and the delivery town, never the street, phone or card. A wrong email gets the same answer
+  as an unknown number, and nginx limits how often an address can ask. Guests' order emails link to it. For
+  an order placed with an account, it also offers to sign in to see all of it.
+- **Email me when it's back**: on a sold-out product, or a sold-out colour or size of one that is otherwise in
+  stock, shoppers leave their email (filled in when signed in). The catalog checks every minute and sends one
+  email per sign-up when that product or size has stock again; signing up again later asks for one more. An
+  address can wait for up to 20 things at once, and nginx limits sign-ups per address. Sign-ups for deleted
+  products or sizes are dropped, and old ones are deleted after six months (sent ones after a month). The admin
+  product page shows how many shoppers are waiting.
+- **Size guides**: in **Admin → Catalog setup → Categories**, the ruler button gives a category a size chart:
+  one row per line, headings first, values separated by commas or pasted from a spreadsheet, with a live
+  preview (up to 30 sizes and 8 columns). Products in that category show a **Size guide** link next to their
+  sizes.
+
 ### Saved items, reviews and discount codes
 
 - **Saved items**: signed-in customers tap the heart on a product to keep it on their Saved page (up to 200).
@@ -274,7 +292,9 @@ when stock runs out after payment, partial and full refunds, idempotent stock re
 access rules, image upload validation, BCrypt with the upgrade of legacy MD5 hashes, Google sign-in, the
 bag's stock and price syncing, stock per size and colour, safe redirects after sign-in, password reset links
 (single use, expiry, no hint whether an email has an account), changing a password and voiding older reset links,
-the address book and its one default, saved addresses at checkout, order emails and their retries, returns (the
+the address book and its one default, saved addresses at checkout, order emails and their retries, guest order
+tracking (only with the right email, never the address), back-in-stock emails (once per sign-up, per size), size
+guides, returns (the
 window, quantities, approval, refunds that are never sent twice, restocking only what the order took), verified-buyer
 reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
 events, ratings, product deletions).
@@ -289,9 +309,9 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `POST /api/auth/auth/password/reset`; admin: `GET /api/auth/admin/users`,
   `GET /api/auth/admin/users/stats`, `PATCH /api/auth/admin/users/{id}`
 - **Catalog** `GET /api/catalog/home`, `/navigation`, `/products` (filters `department`, `category`, `brand`,
-  `price`, `sizes`, `colors`, `q`), `/products/{id}`, `/products/lookup?ids=`, `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`;
-  admin: CRUD on `/admin/departments|categories|brands|products|banners`, `GET /admin/inventory`,
-  `POST /admin/uploads`
+  `price`, `sizes`, `colors`, `q`), `/products/{id}`, `/products/lookup?ids=`, `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`,
+  `POST /api/catalog/stock-alerts`; admin: CRUD on `/admin/departments|categories|brands|products|banners`,
+  `PUT /admin/categories/{id}/size-guide`, `GET /admin/inventory`, `POST /admin/uploads`
 - **Reviews** `GET /api/reviews/products/{id}/reviews`; signed in: `GET|PUT|DELETE /products/{id}/reviews/mine`;
   admin: `GET /admin/reviews`, `PATCH|DELETE /admin/reviews/{id}`
 - **Saved items** (signed in) `GET /api/wishlist/items`, `PUT|DELETE /items/{productId}`
@@ -302,7 +322,7 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
 - **Search** `GET /api/search/suggestions?q=`
 - **Payment** `GET /api/payment/payment/config`, `POST /api/payment/payment/intent`,
   `POST /api/payment/payment/confirm`, `POST /api/payment/payment/cash-on-delivery`,
-  `POST /api/payment/payment/webhook`, `GET /api/payment/orders`, `GET /api/payment/orders/{id}`,
+  `POST /api/payment/payment/webhook`, `POST /api/payment/orders/track`, `GET /api/payment/orders`, `GET /api/payment/orders/{id}`,
   `POST /api/payment/orders/{id}/cancel`, `GET|POST /orders/{id}/returns`, `POST /orders/{id}/returns/{returnId}/withdraw`;
   admin: `GET /api/payment/admin/orders`, `GET /admin/orders/{id}`, `PATCH /admin/orders/{id}/fulfillment`,
   `POST /admin/orders/{id}/refunds`, `POST /admin/orders/{id}/cancel`, `POST /admin/orders/{id}/cash-received`,

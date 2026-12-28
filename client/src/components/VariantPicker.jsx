@@ -17,7 +17,7 @@ function swatch(name) {
  * Colour and size buttons. A size that is sold out (in the chosen colour) stays visible but cannot be picked, so
  * shoppers can see it exists. error: shown when they try to add to the bag without choosing.
  */
-export default function VariantPicker({ variants, color, size, onChange, error }) {
+export default function VariantPicker({ variants, color, size, onChange, error, sizeAction }) {
   const colors = unique(variants.map((v) => v.color));
   const sizes = unique(variants.map((v) => v.size));
   const stockOf = (c, s) => variants
@@ -50,9 +50,12 @@ export default function VariantPicker({ variants, color, size, onChange, error }
       )}
       {sizes.length > 0 && (
         <Box>
-          <Typography id="size-label" sx={{ fontWeight: 700, mb: 1 }}>
-            Size{size && <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>: {size}</Box>}
-          </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, mb: 1 }}>
+            <Typography id="size-label" sx={{ fontWeight: 700 }}>
+              Size{size && <Box component="span" sx={{ fontWeight: 400, color: 'text.secondary' }}>: {size}</Box>}
+            </Typography>
+            {sizeAction}
+          </Box>
           <ToggleButtonGroup exclusive value={size} aria-labelledby="size-label"
             onChange={(_, s) => onChange({ color, size: s })} sx={{ flexWrap: 'wrap', gap: 1 }}>
             {sizes.map((s) => {

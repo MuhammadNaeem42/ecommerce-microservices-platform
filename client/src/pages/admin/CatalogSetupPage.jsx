@@ -25,9 +25,12 @@ import Typography from '@mui/material/Typography';
 import Add from '@mui/icons-material/Add';
 import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 import EditOutlined from '@mui/icons-material/EditOutlined';
-import { useDeleteTaxonomyMutation, useGetTaxonomyQuery, useSaveTaxonomyMutation } from '../../api/catalogApi';
+import StraightenOutlined from '@mui/icons-material/StraightenOutlined';
+import { useDeleteTaxonomyMutation, useGetTaxonomyQuery, useSaveSizeGuideMutation, useSaveTaxonomyMutation } from '../../api/catalogApi';
 import { errorMessage, fieldErrors } from '../../api/api';
 import ProductImage from '../../components/ProductImage';
+import SizeGuideTable from '../../components/SizeGuideTable';
+import { parseSizeGuide, sizeGuideText } from '../../utils/sizeGuide';
 import ImageUploader from './ImageUploader';
 import { ConfirmDialog, PageHeader } from './common';
 import { srOnly, useToast } from './helpers';
@@ -100,12 +103,54 @@ function EntryDialog({ kind, entry, onClose, onSaved }) {
   );
 }
 
+const EXAMPLE = 'Size, Chest (in), Waist (in)\nS, 34-36, 28-30\nM, 38-40, 32-34';
+
+/** The size chart shown on the product pages of a category. */
+function SizeGuideDialog({ category, onClose, onSaved }) {
+  const [save, { error, isLoading }] = useSaveSizeGuideMutation();
+  const [text, setText] = useState(() => sizeGuideText(category.sizeGuide));
+  const preview = parseSizeGuide(text);
+  const server = fieldErrors(error);
+  const submit = async (value) => {
+    const result = await save({ id: category.id, text: value });
+    if (!result.error) onSaved(value.trim() ? `Size guide saved for ${category.name}` : `Size guide removed from ${category.name}`);
+  };
+  return (
+    <Dialog open onClose={isLoading ? undefined : onClose} maxWidth="md" fullWidth>
+      <DialogTitle>Size guide for {category.name}</DialogTitle>
+      <DialogContent sx={{ display: 'grid', gap: 2 }}>
+        <Typography sx={{ color: 'text.secondary' }}>
+          Shown on the page of every product in this category, beside the sizes. Write one row per line: the headings
+          first, then one row per size, with the values separated by commas. You can also paste cells straight from a
+          spreadsheet.
+        </Typography>
+        <TextField label="Size guide" value={text} onChange={(e) => setText(e.target.value)} multiline minRows={6}
+          placeholder={EXAMPLE} slotProps={{ htmlInput: { spellCheck: false, style: { fontFamily: 'inherit' } } }}
+          error={Boolean(server.text)} helperText={server.text ?? 'Up to 30 sizes and 8 columns.'} />
+        {preview ? (
+          <Paper variant="outlined">
+            <Typography variant="body2" sx={{ color: 'text.secondary', px: 2, pt: 1.5 }}>Preview</Typography>
+            <SizeGuideTable guide={preview} caption={`Size guide preview for ${category.name}`} />
+          </Paper>
+        ) : text.trim() && <Typography variant="body2" sx={{ color: 'text.secondary' }}>Add a heading row and at least one size to see a preview.</Typography>}
+        {error && !server.text && <Alert severity="error">{errorMessage(error)}</Alert>}
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        {category.sizeGuide && <Button color="error" onClick={() => submit('')} disabled={isLoading} sx={{ mr: 'auto' }}>Remove guide</Button>}
+        <Button onClick={onClose} disabled={isLoading}>Cancel</Button>
+        <Button variant="contained" onClick={() => submit(text)} disabled={isLoading || !text.trim()}>{isLoading ? 'Saving…' : 'Save guide'}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 function TaxonomyTable({ kind, showToast }) {
   const config = KINDS[kind];
   const { data: entries = [], isLoading, error } = useGetTaxonomyQuery(kind);
   const [remove, { isLoading: deleting, error: deleteError, reset: resetDelete }] = useDeleteTaxonomyMutation();
   const [editing, setEditing] = useState(null);
   const [deleting_, setDeleting] = useState(null);
+  const [guideFor, setGuideFor] = useState(null);
 
   const confirmDelete = async () => {
     const result = await remove({ kind, id: deleting_.id });
@@ -138,6 +183,7 @@ function TaxonomyTable({ kind, showToast }) {
                 <TableCell>Name</TableCell>
                 <TableCell>Web address</TableCell>
                 {kind !== 'departments' && <TableCell>Home page</TableCell>}
+                {kind === 'categories' && <TableCell>Size guide</TableCell>}
                 <TableCell align="right">Position</TableCell>
                 <TableCell align="right">Products</TableCell>
                 <TableCell align="right"><Box component="span" sx={srOnly}>Actions</Box></TableCell>
@@ -154,9 +200,19 @@ function TaxonomyTable({ kind, showToast }) {
                   </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.slug}</TableCell>
                   {kind !== 'departments' && <TableCell>{e.featured ? 'Featured' : ''}</TableCell>}
+                  {kind === 'categories' && (
+                    <TableCell sx={{ color: e.sizeGuide ? 'text.primary' : 'text.secondary' }}>
+                      {e.sizeGuide ? `${e.sizeGuide.rows.length} ${e.sizeGuide.rows.length === 1 ? 'size' : 'sizes'}` : 'None'}
+                    </TableCell>
+                  )}
                   <TableCell align="right">{e.position}</TableCell>
                   <TableCell align="right">{e.productCount}</TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                    {kind === 'categories' && (
+                      <Tooltip title="Size guide">
+                        <IconButton aria-label={`Size guide for ${e.name}`} onClick={() => setGuideFor(e)}><StraightenOutlined fontSize="small" /></IconButton>
+                      </Tooltip>
+                    )}
                     <Tooltip title="Edit"><IconButton aria-label={`Edit ${e.name}`} onClick={() => setEditing(e)}><EditOutlined fontSize="small" /></IconButton></Tooltip>
                     <Tooltip title={e.productCount ? 'Move its products elsewhere before deleting' : 'Delete'}>
                       <span>
@@ -175,6 +231,10 @@ function TaxonomyTable({ kind, showToast }) {
       {editing && (
         <EntryDialog kind={kind} entry={editing === 'new' ? null : editing} onClose={() => setEditing(null)}
           onSaved={(message) => { setEditing(null); showToast(message); }} />
+      )}
+      {guideFor && (
+        <SizeGuideDialog category={guideFor} onClose={() => setGuideFor(null)}
+          onSaved={(message) => { setGuideFor(null); showToast(message); }} />
       )}
       <ConfirmDialog open={Boolean(deleting_)} title={`Delete ${deleting_?.name}?`} confirmLabel="Delete" busy={deleting}
         onConfirm={confirmDelete} onClose={() => setDeleting(null)}>

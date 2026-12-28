@@ -97,7 +97,8 @@ public class CatalogQueryService {
         List<ProductCard> related = recommendations.similarTo(List.of(p.getId()), List.of(), 4);
         return new ProductDetail(p.getId(), p.getName(), p.getDescription(), p.getPrice(), List.copyOf(p.getImages()),
                 ref(p.getBrand()), ref(p.getDepartment()), ref(p.getCategory()), p.getStock(), p.getStock() > 0,
-                p.isActive(), related, p.getRatingAverage(), p.getRatingCount(), variants(p));
+                p.isActive(), related, p.getRatingAverage(), p.getRatingCount(), variants(p),
+                SizeGuides.parse(p.getCategory().getSizeGuide()));
     }
 
     /** Products by id, including inactive ones (flagged), so the bag and checkout can explain what changed. */

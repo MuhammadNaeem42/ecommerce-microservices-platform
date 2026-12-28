@@ -50,7 +50,9 @@ public class EmailTemplates {
         String currency = o.currency() == null || o.currency().isBlank() ? defaultCurrency : o.currency();
         boolean cash = "CASH_ON_DELIVERY".equals(o.paymentMethod());
         String hi = "Hi " + (o.firstName() == null || o.firstName().isBlank() ? "there" : o.firstName().trim()) + ",";
-        String link = o.signedIn() ? publicUrl + "/orders/" + o.orderId() : null;
+        // guests have no My orders: they follow the order with its number and their email
+        String link = o.signedIn() ? publicUrl + "/orders/" + o.orderId() : publicUrl + "/track-order?order=" + o.orderId();
+        String linkLabel = o.signedIn() ? "See your order" : "Track your order";
 
         String subject;
         List<String> intro = new ArrayList<>();
@@ -118,9 +120,7 @@ public class EmailTemplates {
             text.append("\nDelivering to:\n");
             address.forEach(line -> text.append("  ").append(line).append("\n"));
         }
-        if (link != null) {
-            text.append("\nSee your order: ").append(link).append("\n");
-        }
+        text.append("\n").append(linkLabel).append(": ").append(link).append("\n");
         text.append("\n").append(storeName).append("\n");
 
         // ---- html ----
@@ -152,9 +152,7 @@ public class EmailTemplates {
             body.append("<h3 style=\"font-size:15px;margin:24px 0 4px\">Delivering to</h3>")
                     .append(p(String.join("<br>", address.stream().map(EmailTemplates::esc).toList())));
         }
-        if (link != null) {
-            body.append(button(link, "See your order"));
-        }
+        body.append(button(link, linkLabel));
         return new RenderedEmail(subject, text.toString(), page(subject, body.toString()));
     }
 
@@ -227,6 +225,23 @@ public class EmailTemplates {
                 .append(rows).append("</table>")
                 .append(button(link, "See your order"));
         return new RenderedEmail(subject, text.toString(), page(subject, body.toString()));
+    }
+
+    // ---- back in stock ----
+
+    public RenderedEmail backInStock(StockProduct product) {
+        String currency = product.currency() == null || product.currency().isBlank() ? defaultCurrency : product.currency();
+        String name = product.name().trim() + (product.option() == null || product.option().isBlank() ? "" : " (" + product.option().trim() + ")");
+        String link = publicUrl + "/products/" + product.productId();
+        String subject = product.name().trim() + " is back in stock";
+        String news = "Good news: " + name + (product.brand() == null || product.brand().isBlank() ? "" : " by " + product.brand().trim())
+                + " is back in stock, at " + money(product.price(), currency) + ".";
+        String note = "It can sell out again, so don't wait too long. You asked us to tell you when it came back; this "
+                + "is the only email you'll get about it.";
+        String text = "Hi,\n\n" + news + "\n\nShop it now: " + link + "\n\n" + note + "\n\n" + storeName + "\n";
+        String html = page(subject, p("Hi,") + p(esc(news)) + button(link, "Shop it now")
+                + "<p style=\"margin:0 0 12px;color:" + MUTED + ";font-size:13px\">" + esc(note) + "</p>");
+        return new RenderedEmail(subject, text, html);
     }
 
     // ---- password reset ----

@@ -34,7 +34,26 @@ public final class CatalogDtos {
     public record ProductDetail(Long id, String name, String description, BigDecimal price, List<String> images,
                                 Ref brand, Ref department, Ref category, int stock, boolean inStock,
                                 boolean active, List<ProductCard> related, BigDecimal rating, int reviewCount,
-                                List<VariantView> variants) {
+                                List<VariantView> variants, SizeGuide sizeGuide) {
+    }
+
+    /** A category's size chart: column headings, then one row per size. */
+    public record SizeGuide(List<String> columns, List<List<String>> rows) {
+    }
+
+    /** "Email me when it's back". variantId: the colour/size wanted; leave it out for any. */
+    public record StockAlertRequest(
+            @NotNull(message = "Choose a product") Long productId,
+            Long variantId,
+            @NotBlank(message = "Enter your email") @Email(message = "Enter a valid email") @Size(max = 254) String email) {
+
+        public StockAlertRequest {
+            email = email == null ? null : email.strip(); // pasted addresses often carry spaces
+        }
+    }
+
+    /** alreadyWaiting: this email was already on the list for it. */
+    public record StockAlertResponse(boolean alreadyWaiting) {
     }
 
     /** One colour and/or size. color or size may be null when the product varies by only one of them. */
@@ -111,8 +130,13 @@ public final class CatalogDtos {
         }
     }
 
+    /** sizeGuide: categories only; null when there is none. */
     public record TaxonomyView(Long id, String name, String slug, String imageUrl, boolean featured, int position,
-                               long productCount) {
+                               long productCount, SizeGuide sizeGuide) {
+    }
+
+    /** text: one row per line, headings first, values separated by tabs or commas. Empty removes the guide. */
+    public record SizeGuideRequest(@Size(max = 12_000, message = "The size guide is too long") String text) {
     }
 
     public record ProductRequest(
@@ -160,7 +184,7 @@ public final class CatalogDtos {
     public record AdminProductDetail(Long id, String name, String description, Long brandId, Long departmentId,
                                      Long categoryId, BigDecimal price, int stock, int soldCount, boolean active,
                                      List<String> images, Instant createdAt, Instant updatedAt,
-                                     List<AdminVariantView> variants) {
+                                     List<AdminVariantView> variants, long waitingForStock) {
     }
 
     public record BannerRequest(

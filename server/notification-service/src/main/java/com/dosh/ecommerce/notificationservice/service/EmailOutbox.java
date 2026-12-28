@@ -67,6 +67,11 @@ public class EmailOutbox {
                 templates.returnDecision(r.event(), r.details()), "order-" + r.details().orderId(), false, null));
     }
 
+    public EmailQueued queueBackInStock(BackInStockEmailRequest r) {
+        return queue(r.key(), () -> new EmailMessage(r.key(), EmailKind.BACK_IN_STOCK, normalize(r.to()),
+                templates.backInStock(r.product()), "product-" + r.product().productId(), false, null));
+    }
+
     public EmailQueued queuePasswordReset(PasswordResetEmailRequest r) {
         return queue(r.key(), () -> new EmailMessage(r.key(), EmailKind.PASSWORD_RESET, normalize(r.to()),
                 templates.passwordReset(r.firstName(), r.token(), r.expiresAt()), null, true, r.expiresAt()));

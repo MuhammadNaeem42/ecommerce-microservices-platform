@@ -32,10 +32,12 @@ public class AdminCatalogService {
     private final BannerRepository banners;
     private final ProductDeletions deletions;
     private final CatalogCache cache;
+    private final StockAlertRepository alerts;
 
     public AdminCatalogService(ProductRepository products, DepartmentRepository departments,
                                CategoryRepository categories, BrandRepository brands, BannerRepository banners,
-                               ProductDeletions deletions, CatalogCache cache) {
+                               ProductDeletions deletions, CatalogCache cache, StockAlertRepository alerts) {
+        this.alerts = alerts;
         this.products = products;
         this.departments = departments;
         this.categories = categories;
@@ -46,6 +48,15 @@ public class AdminCatalogService {
     }
 
     // ---- departments, categories, brands ----
+
+    /** Sets or (with empty text) removes a category's size guide. */
+    public TaxonomyView updateSizeGuide(Long id, String text) {
+        Category category = categories.findById(id).orElseThrow(() -> notFound(Kind.CATEGORY));
+        category.setSizeGuide(SizeGuides.normalize(text));
+        categories.save(category);
+        cache.invalidate();
+        return view(category, products.countByCategoryId(id));
+    }
 
     @Transactional(readOnly = true)
     public List<TaxonomyView> listTaxonomy(Kind kind) {
@@ -339,7 +350,8 @@ public class AdminCatalogService {
     }
 
     private static TaxonomyView view(Taxonomy t, long count) {
-        return new TaxonomyView(t.getId(), t.getName(), t.getSlug(), t.getImageUrl(), t.isFeatured(), t.getPosition(), count);
+        return new TaxonomyView(t.getId(), t.getName(), t.getSlug(), t.getImageUrl(), t.isFeatured(), t.getPosition(), count,
+                t instanceof Category c ? SizeGuides.parse(c.getSizeGuide()) : null);
     }
 
     private static AdminBannerView view(Banner b) {
@@ -353,12 +365,13 @@ public class AdminCatalogService {
                 p.primaryImage(), p.getUpdatedAt());
     }
 
-    private static AdminProductDetail detail(Product p) {
+    private AdminProductDetail detail(Product p) {
         return new AdminProductDetail(p.getId(), p.getName(), p.getDescription(), p.getBrand().getId(),
                 p.getDepartment().getId(), p.getCategory().getId(), p.getPrice(), p.getStock(), p.getSoldCount(),
                 p.isActive(), List.copyOf(p.getImages()), p.getCreatedAt(), p.getUpdatedAt(),
                 p.getVariants().stream().map(v -> new AdminVariantView(v.getId(), v.getColor(), v.getSize(),
-                        v.getStock(), v.getSoldCount())).toList());
+                        v.getStock(), v.getSoldCount())).toList(),
+                p.getId() == null ? 0 : alerts.countByProductIdAndNotifiedAtIsNull(p.getId()));
     }
 
     private static String blankToNull(String s) {

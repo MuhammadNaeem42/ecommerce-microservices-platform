@@ -4,6 +4,9 @@ import com.jayway.jsonpath.JsonPath;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import com.dosh.ecommerce.commondataservice.client.ProductEventsClient;
+import org.mockito.ArgumentCaptor;
+import com.dosh.ecommerce.commondataservice.service.StockAlertService;
+import com.dosh.ecommerce.commondataservice.client.NotificationClient;
 import com.dosh.ecommerce.commondataservice.repository.ProductDeletionRepository;
 import com.dosh.ecommerce.commondataservice.service.ProductDeletions;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +30,8 @@ import static org.hamcrest.Matchers.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -54,12 +59,18 @@ class CatalogApiTest {
     @MockitoBean
     private ProductEventsClient events;
 
+    @MockitoBean
+    private NotificationClient notifications;
+
+    @Autowired
+    private StockAlertService stockAlerts;
+
     private final String admin = token("boss", "ADMIN");
     private final String user = token("jane", "USER");
 
     @BeforeEach
     void clean() {
-        for (String table : List.of("catalog_product_deletion", "catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
+        for (String table : List.of("catalog_stock_alert", "catalog_product_deletion", "catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
                 "catalog_product_variant", "catalog_product", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
             jdbc.execute("delete from " + table);
         }
@@ -333,6 +344,111 @@ class CatalogApiTest {
                 {"name":"%s","description":"Real product","brandId":%d,"departmentId":%d,"categoryId":%d,
                  "price":"30.00","stock":0,"images":["https://cdn.example.com/%d.jpg"],"active":true,"variants":%s}
                 """.formatted(name, brand, dept, cat, System.nanoTime(), variants);
+    }
+
+    private ResultActions alert(String json) throws Exception {
+        return mvc.perform(post("/stock-alerts").contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private List<NotificationClient.BackInStockEmail> sentAlerts() {
+        ArgumentCaptor<NotificationClient.BackInStockEmail> sent = ArgumentCaptor.forClass(NotificationClient.BackInStockEmail.class);
+        verify(notifications, atLeast(0)).backInStock(sent.capture());
+        return sent.getAllValues();
+    }
+
+    @Test
+    void shoppersAreEmailedOnceWhenASoldOutSizeIsBack() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Tops", false);
+        long brand = taxonomy("brands", "Acme", false);
+        String body = as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON).content(productJson("Cotton Tee",
+                brand, dept, cat, "[{\"color\":\"Black\",\"size\":\"M\",\"stock\":0},{\"color\":\"Black\",\"size\":\"L\",\"stock\":2}]")))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long tee = ((Number) JsonPath.read(body, "$.id")).longValue();
+        long m = ((Number) JsonPath.read(body, "$.variants[0].id")).longValue();
+        long l = ((Number) JsonPath.read(body, "$.variants[1].id")).longValue();
+        when(notifications.backInStock(any())).thenReturn(false, true);
+
+        String wantM = "{\"productId\":%d,\"variantId\":%d,\"email\":\" Ann@Example.com \"}".formatted(tee, m);
+        alert(wantM).andExpect(status().isAccepted()).andExpect(jsonPath("$.alreadyWaiting").value(false));
+        alert(wantM).andExpect(status().isAccepted()).andExpect(jsonPath("$.alreadyWaiting").value(true));
+        alert("{\"productId\":%d,\"variantId\":%d,\"email\":\"ann@example.com\"}".formatted(tee, l))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("It's in stock now. Reload the page to buy it."));
+        alert("{\"productId\":%d,\"email\":\"ann@example.com\"}".formatted(tee))
+                .andExpect(status().isConflict()); // some sizes are in stock
+        alert("{\"productId\":%d,\"variantId\":99999,\"email\":\"ann@example.com\"}".formatted(tee)).andExpect(status().isBadRequest());
+        alert("{\"productId\":%d,\"variantId\":%d,\"email\":\"not an email\"}".formatted(tee, m))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.details.email").value("Enter a valid email"));
+        alert("{\"productId\":99999,\"email\":\"ann@example.com\"}").andExpect(status().isNotFound());
+        as(admin, get("/admin/products/" + tee)).andExpect(jsonPath("$.waitingForStock").value(1));
+
+        stockAlerts.sendDue(); // still sold out
+        verify(notifications, never()).backInStock(any());
+
+        String restockM = productJson("Cotton Tee", brand, dept, cat,
+                "[{\"id\":%d,\"color\":\"Black\",\"size\":\"M\",\"stock\":4},{\"id\":%d,\"color\":\"Black\",\"size\":\"L\",\"stock\":2}]".formatted(m, l));
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content(restockM)).andExpect(status().isOk());
+        stockAlerts.sendDue(); // notification-service is down: kept for the next run
+        stockAlerts.sendDue();
+        stockAlerts.sendDue(); // sent once only
+        List<NotificationClient.BackInStockEmail> sent = sentAlerts();
+        assertThat(sent).hasSize(2);
+        assertThat(sent.get(1).key()).isEqualTo(sent.get(0).key()).startsWith("stock-alert-");
+        assertThat(sent.get(1).to()).isEqualTo("ann@example.com");
+        assertThat(sent.get(1).product().name()).isEqualTo("Cotton Tee");
+        assertThat(sent.get(1).product().brand()).isEqualTo("Acme");
+        assertThat(sent.get(1).product().option()).isEqualTo("Black, M");
+        as(admin, get("/admin/products/" + tee)).andExpect(jsonPath("$.waitingForStock").value(0));
+
+        // it sells out again and she asks again: a new wait, and a new email when it is back
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content(restockM.replace("\"stock\":4", "\"stock\":0")))
+                .andExpect(status().isOk());
+        alert(wantM).andExpect(jsonPath("$.alreadyWaiting").value(false));
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content(restockM)).andExpect(status().isOk());
+        stockAlerts.sendDue();
+        assertThat(sentAlerts()).hasSize(3);
+        assertThat(sentAlerts().get(2).key()).isNotEqualTo(sent.get(0).key());
+
+        // a deleted product's waiting list is dropped
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content(restockM.replace("\"stock\":4", "\"stock\":0")))
+                .andExpect(status().isOk());
+        alert(wantM).andExpect(status().isAccepted());
+        as(admin, delete("/admin/products/" + tee)).andExpect(status().is2xxSuccessful());
+        stockAlerts.sendDue();
+        assertThat(jdbc.queryForObject("select count(*) from catalog_stock_alert where notified_at is null", Long.class)).isZero();
+    }
+
+    @Test
+    void categoriesCanHaveASizeGuide() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Dresses", false);
+        long brand = taxonomy("brands", "Acme", false);
+        long dress = product("Wrap Dress", brand, dept, cat, "40.00", 3, true);
+        mvc.perform(get("/products/" + dress)).andExpect(jsonPath("$.sizeGuide").doesNotExist());
+
+        as(admin, put("/admin/categories/" + cat + "/size-guide").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Size, Bust (in), Waist (in)\\nS, 33-34, 26-27\\n\\nM, 35-36\\n\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sizeGuide.columns", contains("Size", "Bust (in)", "Waist (in)")))
+                .andExpect(jsonPath("$.sizeGuide.rows[1]", contains("M", "35-36", "")));
+        mvc.perform(get("/products/" + dress))
+                .andExpect(jsonPath("$.sizeGuide.columns[1]").value("Bust (in)"))
+                .andExpect(jsonPath("$.sizeGuide.rows", hasSize(2)));
+        // pasted from a spreadsheet: tabs, and commas inside values are kept
+        as(admin, put("/admin/categories/" + cat + "/size-guide").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Size\\tFits\\nS\\t4, 6\"}"))
+                .andExpect(jsonPath("$.sizeGuide.rows[0]", contains("S", "4, 6")));
+        as(admin, put("/admin/categories/" + cat + "/size-guide").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\":\"Size, Bust\\nS, 33, 26\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.text").value("Row 2 has more values than there are headings."));
+        as(admin, put("/admin/categories/" + cat + "/size-guide").contentType(MediaType.APPLICATION_JSON).content("{\"text\":\"Size\\nS\"}"))
+                .andExpect(status().isBadRequest());
+        as(user, put("/admin/categories/" + cat + "/size-guide").contentType(MediaType.APPLICATION_JSON).content("{\"text\":\"\"}"))
+                .andExpect(status().isForbidden());
+        as(admin, put("/admin/categories/" + cat + "/size-guide").contentType(MediaType.APPLICATION_JSON).content("{\"text\":\" \"}"))
+                .andExpect(jsonPath("$.sizeGuide").doesNotExist());
+        mvc.perform(get("/products/" + dress)).andExpect(jsonPath("$.sizeGuide").doesNotExist());
     }
 
     private ResultActions reserve(String orderRef, String items) throws Exception {

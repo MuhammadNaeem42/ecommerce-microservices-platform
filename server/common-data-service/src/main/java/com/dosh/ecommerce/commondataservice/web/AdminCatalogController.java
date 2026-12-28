@@ -42,6 +42,11 @@ public class AdminCatalogController {
         return admin.updateTaxonomy(kind(kind), id, request);
     }
 
+    @PutMapping("/categories/{id}/size-guide")
+    public TaxonomyView sizeGuide(@PathVariable Long id, @Valid @RequestBody SizeGuideRequest request) {
+        return admin.updateSizeGuide(id, request.text());
+    }
+
     @DeleteMapping("/{kind:departments|categories|brands}/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable String kind, @PathVariable Long id) {

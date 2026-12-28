@@ -6,6 +6,9 @@ import com.dosh.ecommerce.commondataservice.service.CatalogQueryService;
 import com.dosh.ecommerce.commondataservice.service.ProductFilter;
 import com.dosh.ecommerce.commondataservice.service.RecommendationService;
 import com.dosh.ecommerce.commondataservice.service.SortOption;
+import com.dosh.ecommerce.commondataservice.service.StockAlertService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Arrays;
@@ -19,11 +22,14 @@ public class CatalogController {
     private final CatalogQueryService catalog;
     private final RecommendationService recommendations;
     private final CatalogCache cache;
+    private final StockAlertService stockAlerts;
 
-    public CatalogController(CatalogQueryService catalog, RecommendationService recommendations, CatalogCache cache) {
+    public CatalogController(CatalogQueryService catalog, RecommendationService recommendations, CatalogCache cache,
+                             StockAlertService stockAlerts) {
         this.catalog = catalog;
         this.recommendations = recommendations;
         this.cache = cache;
+        this.stockAlerts = stockAlerts;
     }
 
     @GetMapping("/home")
@@ -61,6 +67,13 @@ public class CatalogController {
     }
 
     /** Current price, stock and status of the given products (comma-separated ids). Not cached. */
+    /** "Email me when it's back" on a sold-out product or size; anyone can ask (nginx limits how often). */
+    @PostMapping("/stock-alerts")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public StockAlertResponse stockAlert(@Valid @RequestBody StockAlertRequest request) {
+        return stockAlerts.subscribe(request);
+    }
+
     @GetMapping("/products/lookup")
     public List<ProductSummary> lookup(@RequestParam String ids) {
         List<Long> parsed = Arrays.stream(ids.split(",")).map(String::trim).filter(s -> s.matches("\\d{1,18}"))
