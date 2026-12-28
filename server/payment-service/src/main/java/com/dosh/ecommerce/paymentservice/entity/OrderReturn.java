@@ -1,6 +1,8 @@
 package com.dosh.ecommerce.paymentservice.entity;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -47,10 +49,12 @@ public class OrderReturn {
     private String username;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 20)
     private ReturnStatus status;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 30)
     private ReturnReason reason;
 
@@ -68,6 +72,7 @@ public class OrderReturn {
     private Long refundCents;
 
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(nullable = false, length = 20)
     private RestockStatus restock = RestockStatus.NOT_REQUESTED;
 
