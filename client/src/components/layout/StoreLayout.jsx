@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Outlet, ScrollRestoration, useLocation } from 'react-router';
+import { Link as RouterLink, Outlet, ScrollRestoration, useLocation } from 'react-router';
+import Link from '@mui/material/Link';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Snackbar from '@mui/material/Snackbar';
@@ -43,10 +44,11 @@ export default function StoreLayout() {
         <Outlet />
       </Box>
       <Box component="footer" sx={{ borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper', mt: 8 }}>
-        <Container maxWidth="xl" sx={{ py: 4 }}>
+        <Container maxWidth="xl" sx={{ py: 4, display: 'flex', flexWrap: 'wrap', gap: 2, justifyContent: 'space-between' }}>
           <Typography variant="body2" sx={{ color: 'text.secondary' }}>
             © {new Date().getFullYear()} {STORE_NAME}.{paymentNote(config)}
           </Typography>
+          <Link component={RouterLink} to="/track-order" variant="body2">Track an order</Link>
         </Container>
       </Box>
       <RouteNotice />

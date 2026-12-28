@@ -34,6 +34,11 @@ export const catalogApi = api.injectEndpoints({
       query: ({ kind, id, body }) => ({ url: id ? `${path(kind)}/${id}` : path(kind), method: id ? 'PUT' : 'POST', body }),
       invalidatesTags: (_r, _e, { kind }) => [{ type: 'Taxonomy', id: kind }, 'Catalog', 'AdminProducts'],
     }),
+    saveSizeGuide: build.mutation({
+      query: ({ id, text }) => ({ url: `catalog/admin/categories/${id}/size-guide`, method: 'PUT', body: { text } }),
+      invalidatesTags: [{ type: 'Taxonomy', id: 'categories' }, 'Catalog'],
+    }),
+    createStockAlert: build.mutation({ query: (body) => ({ url: 'catalog/stock-alerts', method: 'POST', body }) }),
     deleteTaxonomy: build.mutation({
       query: ({ kind, id }) => ({ url: `${path(kind)}/${id}`, method: 'DELETE' }),
       invalidatesTags: (_r, _e, { kind }) => [{ type: 'Taxonomy', id: kind }, 'Catalog'],
@@ -85,6 +90,7 @@ export const catalogApi = api.injectEndpoints({
 export const {
   useGetHomeQuery, useGetNavigationQuery, useGetProductsQuery, useGetFiltersQuery, useGetProductQuery,
   useLookupProductsQuery, useGetProductCardsQuery, useGetRecommendationsQuery, useGetTaxonomyQuery, useSaveTaxonomyMutation, useDeleteTaxonomyMutation,
+  useSaveSizeGuideMutation, useCreateStockAlertMutation,
   useGetAdminProductsQuery, useGetAdminProductQuery, useSaveProductMutation, useDeleteProductMutation,
   useGetInventoryQuery, useGetBannersQuery, useSaveBannerMutation, useDeleteBannerMutation, useUploadImageMutation,
 } = catalogApi;

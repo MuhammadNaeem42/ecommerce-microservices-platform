@@ -162,6 +162,30 @@ class NotificationApiTest {
     }
 
     @Test
+    void guestsGetATrackingLinkAndShoppersAreToldWhenItemsAreBack() throws Exception {
+        internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", "").replace("\"signedIn\":true", "\"signedIn\":false"))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("order-12:PLACED").orElseThrow().getTextBody())
+                .contains("Track your order: https://shop.example.test/track-order?order=12")
+                .doesNotContain("/orders/12");
+
+        internal("/internal/emails/back-in-stock", """
+                {"key":"stock-alert-4","to":"Ann@Example.com","product":{"productId":7,"name":"Linen <dress>",
+                 "brand":"Acme","option":"Black, M","price":40.00,"currency":"usd"}}""").andExpect(status().isAccepted());
+        EmailMessage m = emails.findByDedupeKey("stock-alert-4").orElseThrow();
+        assertThat(m.getKind()).isEqualTo(EmailKind.BACK_IN_STOCK);
+        assertThat(m.getRecipient()).isEqualTo("ann@example.com");
+        assertThat(m.getReference()).isEqualTo("product-7");
+        assertThat(m.getSubject()).isEqualTo("Linen <dress> is back in stock");
+        assertThat(m.getTextBody()).contains("Good news: Linen <dress> (Black, M) by Acme is back in stock, at $40.00.",
+                "Shop it now: https://shop.example.test/products/7", "the only email you'll get about it");
+        assertThat(m.getHtmlBody()).contains("Linen &lt;dress&gt;").doesNotContain("<dress>");
+        internal("/internal/emails/back-in-stock", """
+                {"key":"stock-alert-5","to":"ann@example.com","product":{"productId":7,"name":" ","price":40.00}}""")
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void failedSendsAreRetriedLaterAndCanBeResentByAnAdmin() throws Exception {
         internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", "")).andExpect(status().isAccepted());
         doThrow(new IllegalStateException("Connection refused")).when(transport).send(any());

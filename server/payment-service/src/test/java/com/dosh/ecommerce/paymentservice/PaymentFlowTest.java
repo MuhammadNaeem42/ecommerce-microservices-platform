@@ -326,6 +326,54 @@ class PaymentFlowTest {
         as(token("jane", "USER"), get("/orders/" + bobs)).andExpect(status().isNotFound());
     }
 
+    private ResultActions track(String body) throws Exception {
+        return mvc.perform(post("/orders/track").contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    @Test
+    void guestsTrackTheirOrderWithItsNumberAndEmail() throws Exception {
+        long guest = checkout(null, "[{\"productId\":5,\"variantId\":51,\"quantity\":2}]", "STANDARD");
+        String own = "{\"orderNumber\":%d,\"email\":\" jane@EXAMPLE.com \"}".formatted(guest);
+
+        // the email is the key: a wrong one and an unknown number get the same answer
+        track("{\"orderNumber\":%d,\"email\":\"bob@example.com\"}".formatted(guest))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value(containsString("couldn't find an order with that number and email")));
+        track("{\"orderNumber\":999999,\"email\":\"jane@example.com\"}")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value(containsString("couldn't find an order with that number and email")));
+        track("{\"orderNumber\":null,\"email\":\"nope\"}")
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.orderNumber").value("Enter your order number"))
+                .andExpect(jsonPath("$.details.email").value("Enter a valid email"));
+
+        track(own).andExpect(status().isOk())
+                .andExpect(jsonPath("$.paymentStatus").value("PENDING_PAYMENT"));
+        pay(guest, "succeeded", null);
+        as(token("admin", "ADMIN"), patch("/admin/orders/" + guest + "/fulfillment").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"SHIPPED\",\"carrier\":\"UPS\",\"trackingNumber\":\"1Z999\"}"))
+                .andExpect(status().isOk());
+
+        track(own).andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderId").value(guest))
+                .andExpect(jsonPath("$.paymentStatus").value("PAID"))
+                .andExpect(jsonPath("$.fulfillmentStatus").value("SHIPPED"))
+                .andExpect(jsonPath("$.carrier").value("UPS"))
+                .andExpect(jsonPath("$.trackingNumber").value("1Z999"))
+                .andExpect(jsonPath("$.items[0].option").value("Black, M"))
+                .andExpect(jsonPath("$.items[0].quantity").value(2))
+                .andExpect(jsonPath("$.city").value("Austin"))
+                .andExpect(jsonPath("$.accountOrder").value(false))
+                // only the town: never the street, phone or card
+                .andExpect(jsonPath("$.shippingAddress").doesNotExist())
+                .andExpect(jsonPath("$.addressLine1").doesNotExist())
+                .andExpect(jsonPath("$.card").doesNotExist());
+
+        long janes = checkout(token("jane", "USER"), "[{\"productId\":1,\"quantity\":1}]", "STANDARD");
+        track("{\"orderNumber\":%d,\"email\":\"jane@example.com\"}".formatted(janes))
+                .andExpect(jsonPath("$.accountOrder").value(true));
+    }
+
     @Test
     void adminFulfilsRefundsAndCancels() throws Exception {
         String admin = token("boss", "ADMIN");

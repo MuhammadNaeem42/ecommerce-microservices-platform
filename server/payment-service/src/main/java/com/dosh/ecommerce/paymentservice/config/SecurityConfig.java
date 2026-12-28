@@ -39,6 +39,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/payment/intent", "/payment/confirm", "/payment/webhook").permitAll()
                         .requestMatchers("/internal/**").hasRole("INTERNAL")
                         .requestMatchers("/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/orders/track").permitAll()
                         .requestMatchers("/orders/**", "/orders").authenticated()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().denyAll())

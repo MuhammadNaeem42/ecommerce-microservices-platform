@@ -4,6 +4,7 @@ import com.dosh.ecommerce.paymentservice.dto.OrderDtos.*;
 import com.dosh.ecommerce.paymentservice.exception.ApiException;
 import com.dosh.ecommerce.paymentservice.gateway.PaymentGateway;
 import com.dosh.ecommerce.paymentservice.service.OrderService;
+import com.dosh.ecommerce.paymentservice.service.OrderTracking;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,10 +18,12 @@ import java.util.List;
 public class PaymentController {
 
     private final OrderService orders;
+    private final OrderTracking tracking;
     private final PaymentGateway gateway;
 
-    public PaymentController(OrderService orders, PaymentGateway gateway) {
+    public PaymentController(OrderService orders, OrderTracking tracking, PaymentGateway gateway) {
         this.orders = orders;
+        this.tracking = tracking;
         this.gateway = gateway;
     }
 
@@ -61,6 +64,12 @@ public class PaymentController {
         }
         orders.handleWebhook(gateway.parseWebhookEvent(payload, signature));
         return ResponseEntity.ok().build();
+    }
+
+    /** Anyone with the order number and its email: how guests follow their order. */
+    @PostMapping("/orders/track")
+    public TrackedOrder track(@Valid @RequestBody TrackOrderRequest request) {
+        return tracking.track(request);
     }
 
     @GetMapping("/orders")

@@ -23,6 +23,9 @@ import VariantsEditor from './VariantsEditor';
 import { ConfirmDialog, PageHeader } from './common';
 import { useToast } from './helpers';
 
+/** Shoppers who asked to be emailed when it (or one of its sizes) is back in stock. */
+const waiting = (n) => (n ? ` ${n} ${n === 1 ? 'shopper is' : 'shoppers are'} waiting to be emailed when it's back in stock.` : '');
+
 const EMPTY = { name: '', description: '', brandId: '', departmentId: '', categoryId: '', price: '', stock: '', images: [], active: true, variants: [] };
 
 /** The form's values for a saved product (AdminProductDetail). */
@@ -105,7 +108,7 @@ export default function ProductFormPage() {
       <Button component={RouterLink} to="/admin/products" sx={{ ml: -1, mb: 1 }}>All products</Button>
       <PageHeader
         title={editing ? product?.name : 'Add product'}
-        description={editing && product ? `Created ${dateTime(product.createdAt)}. ${product.soldCount} sold.` : 'Shoppers see it as soon as you save, unless you hide it.'}
+        description={editing && product ? `Created ${dateTime(product.createdAt)}. ${product.soldCount} sold.${waiting(product.waitingForStock)}` : 'Shoppers see it as soon as you save, unless you hide it.'}
         actions={editing && <Button color="error" onClick={() => setConfirmDelete(true)}>Delete</Button>}
       />
       <Box component="form" noValidate onSubmit={handleSubmit(onSubmit)}

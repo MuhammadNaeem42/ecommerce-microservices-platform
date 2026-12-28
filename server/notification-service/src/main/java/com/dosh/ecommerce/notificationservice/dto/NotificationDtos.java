@@ -89,6 +89,19 @@ public final class NotificationDtos {
                              @Size(max = 60) String option, @Min(1) int quantity) {
     }
 
+    /** Someone asked to be told when a sold-out product (or one colour/size of it) is back. */
+    public record BackInStockEmailRequest(
+            @NotBlank @Size(max = 120) String key,
+            @NotBlank @Email @Size(max = 254) String to,
+            @NotNull @Valid StockProduct product) {
+    }
+
+    /** option: the colour/size they wanted, e.g. "Black, M"; empty for any. */
+    public record StockProduct(@NotNull Long productId, @NotBlank @Size(max = 255) String name,
+                               @Size(max = 255) String brand, @Size(max = 60) String option,
+                               @NotNull BigDecimal price, @Size(max = 3) String currency) {
+    }
+
     /** token: the secret from the reset link; it is only put in the email, never shown to admins. */
     public record PasswordResetEmailRequest(
             @NotBlank @Size(max = 120) String key,

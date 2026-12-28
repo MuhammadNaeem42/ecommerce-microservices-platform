@@ -18,6 +18,7 @@ export const paymentApi = api.injectEndpoints({
       query: (id) => ({ url: `payment/orders/${id}/cancel`, method: 'POST' }),
       invalidatesTags: ['Orders', 'AdminOrders', 'Catalog'],
     }),
+    trackOrder: build.mutation({ query: (body) => ({ url: 'payment/orders/track', method: 'POST', body }) }),
     getAdminOrders: build.query({ query: (params) => `payment/admin/orders${toQuery(params)}`, providesTags: ['AdminOrders'] }),
     getAdminOrder: build.query({ query: (id) => `payment/admin/orders/${id}`, providesTags: ['AdminOrders'] }),
     updateFulfillment: build.mutation({
@@ -68,7 +69,7 @@ export const paymentApi = api.injectEndpoints({
 
 export const {
   useGetPaymentConfigQuery, useCreatePaymentIntentMutation, usePlaceCashOrderMutation, useConfirmPaymentMutation,
-  useGetMyOrdersQuery, useGetMyOrderQuery, useCancelMyOrderMutation,
+  useGetMyOrdersQuery, useGetMyOrderQuery, useCancelMyOrderMutation, useTrackOrderMutation,
   useGetAdminOrdersQuery, useGetAdminOrderQuery, useUpdateFulfillmentMutation, useRefundOrderMutation,
   useCancelOrderMutation, useRecordCashReceivedMutation, useGetSalesStatsQuery,
   useGetOrderReturnsQuery, useRequestReturnMutation, useWithdrawReturnMutation,

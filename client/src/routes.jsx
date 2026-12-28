@@ -30,6 +30,7 @@ export const router = createBrowserRouter([
           { path: 'signup', element: <SignUpPage /> },
           { path: 'forgot-password', element: <ForgotPasswordPage /> },
           { path: 'reset-password', element: <ResetPasswordPage /> },
+          { path: 'track-order', lazy: lazyPage(() => import('./pages/TrackOrderPage')) },
           {
             element: <RequireAuth />,
             children: [

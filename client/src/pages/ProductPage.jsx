@@ -22,6 +22,8 @@ import ProductReviews from '../components/ProductReviews';
 import ProductShelf from '../components/ProductShelf';
 import StarRating from '../components/StarRating';
 import VariantPicker from '../components/VariantPicker';
+import BackInStockForm from '../components/BackInStockForm';
+import SizeGuideButton from '../components/SizeGuideButton';
 import { findVariant } from '../utils/variants';
 import WishlistButton from '../components/WishlistButton';
 import { clearRecentlyViewed, productViewed } from '../app/recentlyViewedSlice';
@@ -40,6 +42,7 @@ export default function ProductPage() {
   const [added, setAdded] = useState(false);
   const [choice, setChoice] = useState(null); // { productId, color, size } picked by the shopper
   const [pickError, setPickError] = useState('');
+  const [askingFor, setAskingFor] = useState(null); // product whose sold-out size the shopper wants an email about
   const productId = Number(id);
   const seeds = useMemo(() => [productId], [productId]);
   const alsoBought = useBoughtTogether(seeds, { exclude: seeds, limit: 4 });
@@ -80,6 +83,8 @@ export default function ProductPage() {
   const size = picked.size ?? onlySize;
   const variant = variants.length ? findVariant(variants, color, size) : null;
   const missing = [colors.length && !color && 'colour', sizes.length && !size && 'size'].filter(Boolean).join(' and ');
+  const someSoldOut = variants.some((v) => v.stock === 0);
+  const askingForSize = askingFor === productId;
 
   const choose = (next) => {
     // a size not sold in the newly chosen colour is cleared
@@ -149,7 +154,20 @@ export default function ProductPage() {
           <Box sx={{ my: 3 }}><PriceTag price={product.price} size="large" /></Box>
 
           {product.inStock && variants.length > 0 && (
-            <VariantPicker variants={variants} color={color} size={size} onChange={choose} error={pickError} />
+            <VariantPicker variants={variants} color={color} size={size} onChange={choose} error={pickError}
+              sizeAction={<SizeGuideButton guide={product.sizeGuide} category={product.category.name} />} />
+          )}
+          {(!product.inStock || !sizes.length) && product.sizeGuide && (
+            <Box sx={{ mb: 1.5 }}><SizeGuideButton guide={product.sizeGuide} category={product.category.name} /></Box>
+          )}
+          {product.inStock && someSoldOut && (
+            <Box sx={{ mb: 2 }}>
+              {askingForSize ? <BackInStockForm key={product.id} product={product} variants={variants} /> : (
+                <Button size="small" onClick={() => setAskingFor(productId)} sx={{ ml: -0.5 }}>
+                  Sold out in your size? Email me when it's back
+                </Button>
+              )}
+            </Box>
           )}
 
           {product.inStock ? (
@@ -159,7 +177,10 @@ export default function ProductPage() {
                   : 'In stock'}
             </Typography>
           ) : (
-            <Typography sx={{ color: 'error.main', fontWeight: 600, mb: 2 }}>Sold out</Typography>
+            <>
+              <Typography sx={{ color: 'error.main', fontWeight: 600, mb: 2 }}>Sold out</Typography>
+              <BackInStockForm key={product.id} product={product} variants={variants} />
+            </>
           )}
 
           {product.inStock && (
@@ -177,7 +198,7 @@ export default function ProductPage() {
           {!product.inStock && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
               <WishlistButton product={wishlistCard} variant="outlined" />
-              <Typography variant="body2" sx={{ color: 'text.secondary' }}>Save it to find it again when it is back.</Typography>
+              <Typography variant="body2" sx={{ color: 'text.secondary' }}>Or save it to your list.</Typography>
             </Box>
           )}
           {product.inStock && maxQty === 0 && inBag > 0 && (

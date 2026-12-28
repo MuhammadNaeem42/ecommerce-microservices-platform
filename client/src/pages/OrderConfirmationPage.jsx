@@ -25,8 +25,9 @@ export default function OrderConfirmationPage() {
       <Typography sx={{ mt: 1, mb: 4, color: 'text.secondary' }}>
         {cancelled && cash && 'Nothing is due for this order.'}
         {cancelled && !cash && 'Your payment has been refunded in full. It can take 5 to 10 business days to appear on your statement.'}
-        {!cancelled && cash && `Pay ${money(order.total, order.currency)} in cash when it arrives. You can follow the order in My orders.`}
+        {!cancelled && cash && `Pay ${money(order.total, order.currency)} in cash when it arrives.${user ? ' You can follow the order in My orders.' : ''}`}
         {!cancelled && !cash && `A receipt from Stripe is on its way to ${order?.email ?? 'your email'}.`}
+        {!cancelled && !user && ' Follow it any time with the order number and the email you ordered with.'}
       </Typography>
       {order ? (
         <OrderSummary order={order} />
@@ -36,7 +37,9 @@ export default function OrderConfirmationPage() {
         </Alert>
       )}
       <Box sx={{ display: 'flex', gap: 1.5, mt: 5, flexWrap: 'wrap' }}>
-        {user && <Button variant="outlined" component={RouterLink} to="/orders">My orders</Button>}
+        {user
+          ? <Button variant="outlined" component={RouterLink} to="/orders">My orders</Button>
+          : !cancelled && <Button variant="outlined" component={RouterLink} to={`/track-order?order=${orderId}`}>Track this order</Button>}
         <Button variant="contained" component={RouterLink} to="/products">Keep shopping</Button>
       </Box>
     </Container>
