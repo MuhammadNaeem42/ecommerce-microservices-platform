@@ -40,6 +40,9 @@ public class UserInfo {
 
     private Instant lastLoginAt;
 
+    /** When the customer last chose a password (signup, change or reset); null for Google accounts that never did. */
+    private Instant passwordChangedAt;
+
     @PrePersist
     void onCreate() {
         if (createdAt == null) {
@@ -70,4 +73,9 @@ public class UserInfo {
     public Instant getCreatedAt() { return createdAt; }
     public Instant getLastLoginAt() { return lastLoginAt; }
     public void setLastLoginAt(Instant lastLoginAt) { this.lastLoginAt = lastLoginAt; }
+    public Instant getPasswordChangedAt() { return passwordChangedAt; }
+    public void setPasswordChangedAt(Instant passwordChangedAt) { this.passwordChangedAt = passwordChangedAt; }
+
+    /** False only for Google accounts that never chose a password: they don't know the random one. */
+    public boolean hasPassword() { return !googleAccount || passwordChangedAt != null; }
 }

@@ -133,6 +133,7 @@ function AccountMenu() {
         {user.firstName || user.username}
       </Button>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
+        <MenuItem component={RouterLink} to="/account" onClick={() => setAnchor(null)}>My account</MenuItem>
         <MenuItem component={RouterLink} to="/orders" onClick={() => setAnchor(null)}>My orders</MenuItem>
         <MenuItem component={RouterLink} to="/saved" onClick={() => setAnchor(null)}>Saved items</MenuItem>
         {isAdmin && <MenuItem component={RouterLink} to="/admin" onClick={() => setAnchor(null)}>Admin panel</MenuItem>}

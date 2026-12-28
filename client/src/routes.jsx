@@ -36,6 +36,7 @@ export const router = createBrowserRouter([
               { path: 'orders', lazy: lazyPage(() => import('./pages/OrdersPage')) },
               { path: 'orders/:id', lazy: lazyPage(() => import('./pages/OrdersPage'), 'OrderDetailPage') },
               { path: 'saved', lazy: lazyPage(() => import('./pages/SavedPage')) },
+              { path: 'account', lazy: lazyPage(() => import('./pages/AccountPage')) },
             ],
           },
           { path: '*', element: <NotFoundPage /> },

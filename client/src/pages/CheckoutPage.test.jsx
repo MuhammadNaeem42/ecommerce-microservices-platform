@@ -15,7 +15,7 @@ const CONFIG = {
 };
 
 /** Opens checkout with two tees in the bag; Stripe is not set up, only cash on delivery. */
-function openCheckout({ signedIn }) {
+function openCheckout({ signedIn, addresses = [] }) {
   localStorage.setItem('bag', JSON.stringify({ items: [
     { productId: 7, name: 'Pocket tee', brand: 'Harbor', price: 20, imageUrl: null, stock: 5, available: true, quantity: 2 },
   ] }));
@@ -26,8 +26,14 @@ function openCheckout({ signedIn }) {
     }));
   }
   const requests = [];
+  const addressSaves = [];
   vi.stubGlobal('fetch', vi.fn(async (request) => {
     const url = new URL(request.url);
+    if (url.pathname === '/api/auth/auth/me/addresses') {
+      if (request.method !== 'POST') return json(addresses);
+      addressSaves.push(await request.clone().json());
+      return json({ id: 99 }, 201);
+    }
     if (url.pathname === '/api/payment/payment/config') return json(CONFIG);
     if (url.pathname === '/api/discounts/check') {
       const body = await request.clone().json();
@@ -49,15 +55,23 @@ function openCheckout({ signedIn }) {
   ], { initialEntries: ['/checkout'] });
   const store = makeStore();
   render(<Provider store={store}><RouterProvider router={router} /></Provider>);
-  return { requests, store };
+  return { requests, addressSaves, store };
 }
+
+const HOME = {
+  id: 3, label: 'Home', firstName: 'Ana', lastName: 'Diaz', phoneNumber: '512-555-0100', addressLine1: '1 Main St',
+  addressLine2: 'Apt 4', city: 'Austin', stateCode: 'TX', zipCode: '73301', isDefault: true,
+};
+const WORK = { ...HOME, id: 5, label: 'Work', addressLine1: '9 Office Rd', addressLine2: null, city: 'Dallas', zipCode: '75201', isDefault: false };
 
 describe('cash on delivery checkout', () => {
   it('places the order without a card and adds the fee', async () => {
-    const user = userEvent.setup();
-    const { requests, store } = openCheckout({ signedIn: true });
+    const user = userEvent.setup({ delay: null }); // no pause between keystrokes: these tests type a lot
+    const { requests, addressSaves, store } = openCheckout({ signedIn: true });
 
     await screen.findByText('Cash on delivery');
+    // a first address is offered for saving, ticked
+    expect(screen.getByRole('checkbox', { name: 'Save this address to my account for next time' })).toBeChecked();
     expect(screen.getByRole('radio', { name: /cash on delivery/i })).toBeChecked();
     expect(screen.getByText('Cash on delivery fee')).toBeInTheDocument();
     expect(screen.getByText('You pay $42.50 in cash when it arrives.')).toBeInTheDocument();
@@ -82,10 +96,43 @@ describe('cash on delivery checkout', () => {
       discountCode: null,
     }]);
     expect(store.getState().bag.items).toEqual([]);
+    expect(addressSaves).toEqual([{
+      firstName: 'Ana', lastName: 'Diaz', phoneNumber: '512-555-0100', addressLine1: '1 Main St', addressLine2: null,
+      city: 'Austin', stateCode: 'TX', zipCode: '73301', label: null, isDefault: true,
+    }]);
+  });
+
+  it('starts from the default saved address and switches between saved ones', async () => {
+    const user = userEvent.setup({ delay: null });
+    const { requests, addressSaves } = openCheckout({ signedIn: true, addresses: [HOME, WORK] });
+    await screen.findByText('Cash on delivery');
+
+    expect(screen.getByRole('radio', { name: /^Home/ })).toBeChecked();
+    expect(screen.getByLabelText('Address')).toHaveValue('1 Main St');
+    expect(screen.getByLabelText('Apartment, suite, etc. (optional)')).toHaveValue('Apt 4');
+    expect(screen.queryByRole('checkbox', { name: /Save this address/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: /^Work/ }));
+    expect(screen.getByLabelText('Address')).toHaveValue('9 Office Rd');
+    expect(screen.getByLabelText('Apartment, suite, etc. (optional)')).toHaveValue('');
+    expect(screen.getByLabelText('City')).toHaveValue('Dallas');
+
+    await user.click(screen.getByRole('radio', { name: /A different address/ }));
+    expect(screen.getByLabelText('Address')).toHaveValue('');
+    expect(screen.getByLabelText('First name')).toHaveValue('Ana');
+    await user.type(screen.getByLabelText('Address'), '7 New Lane');
+    // a new address is offered for saving, but not ticked when the customer already has some
+    expect(screen.getByRole('checkbox', { name: /Save this address/ })).not.toBeChecked();
+
+    await user.click(screen.getByRole('radio', { name: /^Work/ }));
+    await user.click(screen.getByRole('button', { name: 'Place order' }));
+    expect(await screen.findByText('confirmation page')).toBeInTheDocument();
+    expect(requests.at(-1).shippingAddress).toMatchObject({ addressLine1: '9 Office Rd', city: 'Dallas', zipCode: '75201', email: 'ana@example.com' });
+    expect(addressSaves).toEqual([]);
   });
 
   it('applies a discount code to the items and sends it with the order', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const { requests } = openCheckout({ signedIn: true });
     await screen.findByText('Cash on delivery');
 

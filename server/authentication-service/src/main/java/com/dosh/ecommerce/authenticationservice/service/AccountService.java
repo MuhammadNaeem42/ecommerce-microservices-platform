@@ -88,6 +88,7 @@ public class AccountService {
         user.setFirstName(request.firstName().trim());
         user.setLastName(request.lastName().trim());
         user.setPassword(passwordEncoder.encode(request.password()));
+        user.setPasswordChangedAt(Instant.now());
         user.setRole(Role.USER);
         promoteIfListed(user);
         user.setLastLoginAt(Instant.now());

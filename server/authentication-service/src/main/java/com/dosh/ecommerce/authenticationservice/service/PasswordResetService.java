@@ -108,6 +108,7 @@ public class PasswordResetService {
             throw new ApiException(HttpStatus.FORBIDDEN, "This account has been disabled. Contact the store for help.");
         }
         user.setPassword(passwordEncoder.encode(newPassword));
+        user.setPasswordChangedAt(now);
         user.setLastLoginAt(now);
         tokens.markAllUsed(user.getUserId(), now);
         users.save(user);
