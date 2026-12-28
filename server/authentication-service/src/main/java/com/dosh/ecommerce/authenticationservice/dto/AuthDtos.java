@@ -34,6 +34,24 @@ public final class AuthDtos {
             @NotBlank(message = "Password is required") String password) {
     }
 
+    public record ForgotPasswordRequest(
+            @NotBlank(message = "Email is required") @Email(message = "Enter a valid email address")
+            @Size(max = 254) String email) {
+
+        public ForgotPasswordRequest {
+            email = email == null ? null : email.trim(); // pasted addresses often carry spaces
+        }
+    }
+
+    public record ResetPasswordRequest(
+            @NotBlank(message = "The reset link is incomplete") @Size(max = 200) String token,
+            @NotBlank(message = "Password is required")
+            @Size(min = 8, max = 128, message = "Password must be 8 to 128 characters") String password) {
+    }
+
+    public record MessageResponse(String message) {
+    }
+
     public record GoogleLoginRequest(@NotBlank(message = "Google credential is missing") String credential) {
     }
 

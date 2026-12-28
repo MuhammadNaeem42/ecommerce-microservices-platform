@@ -1,0 +1,66 @@
+package com.dosh.ecommerce.paymentservice.service;
+
+import com.dosh.ecommerce.paymentservice.client.NotificationClient.*;
+import com.dosh.ecommerce.paymentservice.entity.CustomerOrder;
+import com.dosh.ecommerce.paymentservice.entity.FulfillmentStatus;
+import com.dosh.ecommerce.paymentservice.entity.PaymentStatus;
+
+import java.util.*;
+
+import static com.dosh.ecommerce.paymentservice.service.Money.fromCents;
+
+/** Which emails an order calls for, and what they say. */
+final class OrderEmails {
+
+    static final String PLACED = "PLACED";
+    static final String SHIPPED = "SHIPPED";
+    static final String CANCELLED = "CANCELLED";
+
+    /** Orders the customer really placed: cash orders, and card orders that were paid (even if refunded since). */
+    private static final Set<PaymentStatus> PLACED_STATUSES = EnumSet.of(PaymentStatus.CASH_DUE, PaymentStatus.PAID,
+            PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED);
+
+    private OrderEmails() {
+    }
+
+    /**
+     * The emails this order should have had by now, in order. A checkout that was never paid gets none; a cancelled
+     * order gets only the cancellation if it was cancelled before its confirmation went out.
+     */
+    static List<String> wanted(CustomerOrder order, Set<String> alreadySent) {
+        if (!PLACED_STATUSES.contains(order.getPaymentStatus())) {
+            return List.of();
+        }
+        if (order.getFulfillmentStatus() == FulfillmentStatus.CANCELLED) {
+            return List.of(CANCELLED);
+        }
+        List<String> wanted = new ArrayList<>(List.of(PLACED));
+        // a shipping email only while it is on its way: an order delivered straight away needs none
+        if (order.getFulfillmentStatus() == FulfillmentStatus.SHIPPED || alreadySent.contains(SHIPPED)) {
+            wanted.add(SHIPPED);
+        }
+        return wanted;
+    }
+
+    static Set<String> parse(String emailed) {
+        Set<String> sent = new LinkedHashSet<>();
+        if (emailed != null) {
+            Arrays.stream(emailed.split(",")).map(String::trim).filter(s -> !s.isEmpty()).forEach(sent::add);
+        }
+        return sent;
+    }
+
+    static OrderEmail email(CustomerOrder o, String event) {
+        List<Item> items = o.getItems().stream()
+                .map(i -> new Item(i.getProductName(), i.getBrand(), i.getVariantLabel(), i.getQuantity(),
+                        fromCents(i.getUnitPriceCents()), fromCents(i.getLineTotalCents())))
+                .toList();
+        OrderDetails details = new OrderDetails(o.getId(), o.getFirstName(), o.getLastName(), o.getUsername() != null,
+                o.getPaymentMethod().name(), items, fromCents(o.getSubtotalCents()), o.getDiscountCode(),
+                fromCents(o.getDiscountCents()), o.getDeliveryType(), fromCents(o.getDeliveryChargeCents()),
+                fromCents(o.getPaymentFeeCents()), fromCents(o.getTotalCents()), fromCents(o.getRefundedCents()),
+                o.getCurrency(), new Address(o.getAddressLine1(), o.getAddressLine2(), o.getCity(), o.getStateCode(),
+                o.getZipCode()), o.getCarrier(), o.getTrackingNumber(), o.getCancelReason());
+        return new OrderEmail(o.stockReference() + ":" + event, o.getCustomerEmail(), event, details);
+    }
+}

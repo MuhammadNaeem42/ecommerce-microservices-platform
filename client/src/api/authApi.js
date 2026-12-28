@@ -22,6 +22,11 @@ export const authApi = api.injectEndpoints({
       onQueryStarted: storeCredentials,
     }),
     getMe: build.query({ query: () => 'auth/auth/me', providesTags: ['Me'] }),
+    forgotPassword: build.mutation({ query: (email) => ({ url: 'auth/auth/password/forgot', method: 'POST', body: { email } }) }),
+    resetPassword: build.mutation({
+      query: (body) => ({ url: 'auth/auth/password/reset', method: 'POST', body }),
+      onQueryStarted: storeCredentials,
+    }),
 
     getUsers: build.query({ query: (params) => `auth/admin/users${toQuery(params)}`, providesTags: ['Users'] }),
     getUserStats: build.query({ query: () => 'auth/admin/users/stats', providesTags: ['Users'] }),
@@ -34,5 +39,6 @@ export const authApi = api.injectEndpoints({
 
 export const {
   useGetAuthConfigQuery, useLoginMutation, useSignupMutation, useGoogleLoginMutation, useGetMeQuery,
+  useForgotPasswordMutation, useResetPasswordMutation,
   useGetUsersQuery, useGetUserStatsQuery, useUpdateUserMutation,
 } = authApi;

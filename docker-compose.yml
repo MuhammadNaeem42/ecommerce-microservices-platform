@@ -6,6 +6,9 @@
 #
 # Each service owns its data: its own MySQL database and user (created by db-init), reachable by no other
 # service. Services share information only through their APIs.
+#
+# Emails go to Mailpit, a test mailbox that keeps them instead of delivering them: read them at
+# http://localhost:8025 (or MAILPIT_PORT). Set the SMTP_* values in .env to send real email.
 # (Older .env files are still read: REACT_APP_STRIPE_PUBLISH_KEY, REACT_APP_PORT, REACT_CLIENT_URL.)
 
 name: ecommerce-microservices-platform
@@ -63,6 +66,7 @@ services:
       WISHLIST_DB_PASSWORD: ${WISHLIST_DB_PASSWORD}
       DISCOUNT_DB_PASSWORD: ${DISCOUNT_DB_PASSWORD}
       RECOMMENDATION_DB_PASSWORD: ${RECOMMENDATION_DB_PASSWORD}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
 
   redis-cache:
     image: redis:8-alpine
@@ -98,6 +102,9 @@ services:
       DB_SCHEMA: auth_db
       DB_USER: auth_svc
       DB_PASS: ${AUTH_DB_PASSWORD}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      # emails password reset links
+      NOTIFICATION_SERVICE_URL: http://notification-service:9150
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env (at least 32 characters, e.g. openssl rand -base64 48)}
       JWT_EXPIRATION_HOURS: ${JWT_EXPIRATION_HOURS:-24}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
@@ -146,6 +153,7 @@ services:
       COMMON_DATA_SERVICE_URL: http://common-data-service:9000
       DISCOUNT_SERVICE_URL: http://discount-service:9130
       RECOMMENDATION_SERVICE_URL: http://recommendation-service:9140
+      NOTIFICATION_SERVICE_URL: http://notification-service:9150
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-${REACT_APP_STRIPE_PUBLISH_KEY:-}}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
@@ -246,6 +254,37 @@ services:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
 
+  # Customer emails (order updates, password resets): kept in its database and sent with retries.
+  notification-service:
+    <<: *small-java-service
+    build: ./server/notification-service
+    depends_on:
+      <<: *after-db-init
+    environment:
+      <<: *mysql
+      DB_SCHEMA: notification_db
+      DB_USER: notification_svc
+      DB_PASS: ${NOTIFICATION_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      SMTP_AUTH: ${SMTP_AUTH:-false}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@example.com}
+      STORE_NAME: ${STORE_NAME:-Storefront}
+      PUBLIC_URL: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
+      ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
+
+  # Test mailbox: catches every email instead of delivering it. Only this computer can open it.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+
   web:
     build:
       context: ./client
@@ -262,6 +301,7 @@ services:
       - review-service
       - discount-service
       - recommendation-service
+      - notification-service
     ports:
       - "${WEB_PORT:-${REACT_APP_PORT:-3000}}:80"
 

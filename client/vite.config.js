@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
         '/api/reviews': service(env.REVIEW_SERVICE_PORT || 9120),
         '/api/discounts': service(env.DISCOUNT_SERVICE_PORT || 9130),
         '/api/recommendations': service(env.RECOMMENDATION_SERVICE_PORT || 9140),
+        '/api/notifications': service(env.NOTIFICATION_SERVICE_PORT || 9150),
       },
     },
     build: {

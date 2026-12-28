@@ -8,6 +8,11 @@ updates:
       - /server/payment-service
       - /server/search-suggestion-service
       - /server/seller-account-service
+      - /server/wishlist-service
+      - /server/review-service
+      - /server/discount-service
+      - /server/recommendation-service
+      - /server/notification-service
     schedule:
       interval: weekly
     groups:
@@ -37,6 +42,11 @@ updates:
       - /server/payment-service
       - /server/search-suggestion-service
       - /server/seller-account-service
+      - /server/wishlist-service
+      - /server/review-service
+      - /server/discount-service
+      - /server/recommendation-service
+      - /server/notification-service
       - /client
     schedule:
       interval: weekly

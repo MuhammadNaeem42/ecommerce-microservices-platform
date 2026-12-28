@@ -7,7 +7,7 @@ import ProductListPage from './pages/ProductListPage';
 import ProductPage from './pages/ProductPage';
 import BagPage from './pages/BagPage';
 import NotFoundPage from './pages/NotFoundPage';
-import { SignInPage, SignUpPage } from './pages/AuthPages';
+import { ForgotPasswordPage, ResetPasswordPage, SignInPage, SignUpPage } from './pages/AuthPages';
 
 // Checkout (Stripe) and the admin panel load on demand so shoppers download less.
 const lazyPage = (load, name = 'default') => async () => ({ Component: (await load())[name] });
@@ -28,6 +28,8 @@ export const router = createBrowserRouter([
           { path: 'order-confirmation', lazy: lazyPage(() => import('./pages/OrderConfirmationPage')) },
           { path: 'signin', element: <SignInPage /> },
           { path: 'signup', element: <SignUpPage /> },
+          { path: 'forgot-password', element: <ForgotPasswordPage /> },
+          { path: 'reset-password', element: <ResetPasswordPage /> },
           {
             element: <RequireAuth />,
             children: [
@@ -60,6 +62,7 @@ export const router = createBrowserRouter([
           { path: 'users', lazy: lazyPage(() => import('./pages/admin/UsersPage')) },
           { path: 'reviews', lazy: lazyPage(() => import('./pages/admin/ReviewsPage')) },
           { path: 'discounts', lazy: lazyPage(() => import('./pages/admin/DiscountsPage')) },
+          { path: 'emails', lazy: lazyPage(() => import('./pages/admin/EmailsPage')) },
         ],
       },
     ],

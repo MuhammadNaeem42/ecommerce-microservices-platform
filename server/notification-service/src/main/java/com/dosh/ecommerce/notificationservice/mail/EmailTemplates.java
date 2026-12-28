@@ -1,0 +1,255 @@
+package com.dosh.ecommerce.notificationservice.mail;
+
+import com.dosh.ecommerce.notificationservice.dto.NotificationDtos.*;
+import com.dosh.ecommerce.notificationservice.entity.RenderedEmail;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.text.NumberFormat;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Currency;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * The emails customers get, as plain text and as simple HTML (inline styles, as mail apps ignore style sheets).
+ * Every value from an order is escaped before it goes into the HTML.
+ */
+@Component
+public class EmailTemplates {
+
+    private static final String INK = "#1B2A41";
+    private static final String MUTED = "#5B6B7F";
+    private static final String LINE = "#D9E0E8";
+    private static final String STITCH = "#E3A82B";
+
+    private final String storeName;
+    private final String publicUrl;
+    private final String defaultCurrency;
+
+    public EmailTemplates(@Value("${notifications.store-name:Storefront}") String storeName,
+                          @Value("${notifications.public-url:http://localhost:3000}") String publicUrl,
+                          @Value("${notifications.store-currency:usd}") String defaultCurrency) {
+        this.storeName = storeName.isBlank() ? "Storefront" : storeName.trim();
+        this.publicUrl = publicUrl.replaceAll("/+$", "");
+        this.defaultCurrency = defaultCurrency;
+    }
+
+    public String storeName() {
+        return storeName;
+    }
+
+    // ---- orders ----
+
+    public RenderedEmail order(OrderEvent event, OrderDetails o) {
+        String currency = o.currency() == null || o.currency().isBlank() ? defaultCurrency : o.currency();
+        boolean cash = "CASH_ON_DELIVERY".equals(o.paymentMethod());
+        String hi = "Hi " + (o.firstName() == null || o.firstName().isBlank() ? "there" : o.firstName().trim()) + ",";
+        String link = o.signedIn() ? publicUrl + "/orders/" + o.orderId() : null;
+
+        String subject;
+        List<String> intro = new ArrayList<>();
+        switch (event) {
+            case PLACED -> {
+                subject = "Your order #" + o.orderId() + " is confirmed";
+                intro.add("Thanks for your order. We'll email you again when it ships.");
+                intro.add(cash ? "You pay " + money(o.total(), currency) + " in cash when it arrives."
+                        : "We've received your card payment of " + money(o.total(), currency) + ".");
+            }
+            case SHIPPED -> {
+                subject = "Your order #" + o.orderId() + " is on its way";
+                intro.add("Good news: your order has left us.");
+                if (o.trackingNumber() != null && !o.trackingNumber().isBlank()) {
+                    intro.add("Tracking number: " + (o.carrier() == null || o.carrier().isBlank() ? "" : o.carrier().trim() + " ")
+                            + o.trackingNumber().trim());
+                }
+                if (cash) {
+                    intro.add("Please have " + money(o.total(), currency) + " ready in cash for the courier.");
+                }
+            }
+            case CANCELLED -> {
+                subject = "Your order #" + o.orderId() + " was cancelled";
+                intro.add("Your order has been cancelled.");
+                if (o.cancelReason() != null && !o.cancelReason().isBlank()) {
+                    intro.add("Reason: " + o.cancelReason().trim());
+                }
+                if (positive(o.refunded())) {
+                    intro.add("We've refunded " + money(o.refunded(), currency)
+                            + " to your card. Refunds usually show up within 5 to 10 business days.");
+                } else if (cash) {
+                    intro.add("You don't need to pay anything.");
+                }
+            }
+            default -> throw new IllegalArgumentException("Unknown order event " + event);
+        }
+
+        List<String[]> totals = new ArrayList<>();
+        totals.add(new String[]{"Subtotal", money(o.subtotal(), currency)});
+        if (positive(o.discount())) {
+            totals.add(new String[]{o.discountCode() == null ? "Discount" : "Discount (" + o.discountCode() + ")",
+                    "−" + money(o.discount(), currency)});
+        }
+        String delivery = o.deliveryType() == null || o.deliveryType().isBlank() ? "Delivery" : o.deliveryType().trim();
+        totals.add(new String[]{delivery, positive(o.deliveryCharge()) ? money(o.deliveryCharge(), currency) : "Free"});
+        if (positive(o.paymentFee())) {
+            totals.add(new String[]{"Cash on delivery fee", money(o.paymentFee(), currency)});
+        }
+        totals.add(new String[]{"Total", money(o.total(), currency)});
+
+        List<String> address = addressLines(o);
+
+        // ---- text ----
+        StringBuilder text = new StringBuilder(hi).append("\n\n");
+        intro.forEach(line -> text.append(line).append("\n"));
+        text.append("\nOrder #").append(o.orderId()).append("\n");
+        for (Item i : o.items()) {
+            text.append("  ").append(i.quantity()).append(" × ").append(i.name())
+                    .append(i.option() == null || i.option().isBlank() ? "" : " (" + i.option() + ")")
+                    .append("  ").append(money(i.lineTotal(), currency)).append("\n");
+        }
+        text.append("\n");
+        totals.forEach(t -> text.append(t[0]).append(": ").append(t[1]).append("\n"));
+        if (!address.isEmpty()) {
+            text.append("\nDelivering to:\n");
+            address.forEach(line -> text.append("  ").append(line).append("\n"));
+        }
+        if (link != null) {
+            text.append("\nSee your order: ").append(link).append("\n");
+        }
+        text.append("\n").append(storeName).append("\n");
+
+        // ---- html ----
+        StringBuilder rows = new StringBuilder();
+        for (Item i : o.items()) {
+            rows.append("<tr><td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE).append("\">")
+                    .append("<strong>").append(esc(i.name())).append("</strong>")
+                    .append(i.option() == null || i.option().isBlank() ? ""
+                            : "<br><span style=\"color:" + MUTED + "\">" + esc(i.option()) + "</span>")
+                    .append("<br><span style=\"color:").append(MUTED).append("\">").append(i.quantity()).append(" × ")
+                    .append(esc(money(i.unitPrice(), currency))).append("</span></td>")
+                    .append("<td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE)
+                    .append(";text-align:right;vertical-align:top\">").append(esc(money(i.lineTotal(), currency)))
+                    .append("</td></tr>");
+        }
+        for (int t = 0; t < totals.size(); t++) {
+            boolean last = t == totals.size() - 1;
+            rows.append("<tr><td style=\"padding:4px 0;").append(last ? "font-weight:700" : "color:" + MUTED).append("\">")
+                    .append(esc(totals.get(t)[0])).append("</td><td style=\"padding:4px 0;text-align:right;")
+                    .append(last ? "font-weight:700" : "").append("\">").append(esc(totals.get(t)[1])).append("</td></tr>");
+        }
+        StringBuilder body = new StringBuilder();
+        body.append(p(esc(hi)));
+        intro.forEach(line -> body.append(p(esc(line))));
+        body.append("<h2 style=\"font-size:18px;margin:24px 0 8px\">Order #").append(o.orderId()).append("</h2>")
+                .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\">")
+                .append(rows).append("</table>");
+        if (!address.isEmpty()) {
+            body.append("<h3 style=\"font-size:15px;margin:24px 0 4px\">Delivering to</h3>")
+                    .append(p(String.join("<br>", address.stream().map(EmailTemplates::esc).toList())));
+        }
+        if (link != null) {
+            body.append(button(link, "See your order"));
+        }
+        return new RenderedEmail(subject, text.toString(), page(subject, body.toString()));
+    }
+
+    // ---- password reset ----
+
+    public RenderedEmail passwordReset(String firstName, String token, Instant expiresAt) {
+        String link = publicUrl + "/reset-password?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
+        long minutes = Math.max(1, Math.round(Duration.between(Instant.now(), expiresAt).toSeconds() / 60.0));
+        String hi = "Hi " + (firstName == null || firstName.isBlank() ? "there" : firstName.trim()) + ",";
+        String subject = "Reset your " + storeName + " password";
+        String ask = "Someone asked to reset the password for your " + storeName + " account. If it was you, choose a new password:";
+        String note = "The link works once and expires in " + minutes + " minutes. If you didn't ask for this, you can "
+                + "ignore this email: your password stays the same.";
+        String text = hi + "\n\n" + ask + "\n" + link + "\n\n" + note + "\n\n" + storeName + "\n";
+        String html = page(subject, p(esc(hi)) + p(esc(ask)) + button(link, "Choose a new password") + p(esc(note))
+                + "<p style=\"color:" + MUTED + ";font-size:13px;word-break:break-all\">If the button doesn't work, "
+                + "copy this address into your browser:<br>" + esc(link) + "</p>");
+        return new RenderedEmail(subject, text, html);
+    }
+
+    // ---- helpers ----
+
+    private String page(String title, String content) {
+        return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
+                + "<title>" + esc(title) + "</title></head>"
+                + "<body style=\"margin:0;background:#F4F6F8;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:" + INK + "\">"
+                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td align=\"center\" style=\"padding:24px 12px\">"
+                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:560px;background:#ffffff;border:1px solid " + LINE + ";border-radius:8px\">"
+                + "<tr><td style=\"padding:20px 28px;border-bottom:3px dashed " + STITCH + ";font-size:20px;font-weight:700\">" + esc(storeName) + "</td></tr>"
+                + "<tr><td style=\"padding:24px 28px;font-size:15px;line-height:1.5\">" + content + "</td></tr>"
+                + "</table></td></tr></table></body></html>";
+    }
+
+    private static String p(String html) {
+        return "<p style=\"margin:0 0 12px\">" + html + "</p>";
+    }
+
+    private static String button(String href, String label) {
+        return "<p style=\"margin:24px 0\"><a href=\"" + esc(href) + "\" style=\"background:" + INK
+                + ";color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:6px;font-weight:700;display:inline-block\">"
+                + esc(label) + "</a></p>";
+    }
+
+    private static List<String> addressLines(OrderDetails o) {
+        List<String> lines = new ArrayList<>();
+        String name = ((o.firstName() == null ? "" : o.firstName().trim()) + " "
+                + (o.lastName() == null ? "" : o.lastName().trim())).trim();
+        Address a = o.address();
+        if (a == null || a.line1() == null || a.line1().isBlank()) {
+            return lines;
+        }
+        if (!name.isEmpty()) {
+            lines.add(name);
+        }
+        lines.add(a.line1().trim());
+        if (a.line2() != null && !a.line2().isBlank()) {
+            lines.add(a.line2().trim());
+        }
+        lines.add(String.join(" ", List.of(
+                (a.city() == null ? "" : a.city().trim()) + (a.state() == null || a.state().isBlank() ? "" : ","),
+                a.state() == null ? "" : a.state().trim(),
+                a.zip() == null ? "" : a.zip().trim())).replaceAll("\\s+", " ").trim());
+        return lines;
+    }
+
+    private static boolean positive(BigDecimal value) {
+        return value != null && value.signum() > 0;
+    }
+
+    static String money(BigDecimal amount, String currencyCode) {
+        NumberFormat format = NumberFormat.getCurrencyInstance(Locale.US);
+        try {
+            format.setCurrency(Currency.getInstance(currencyCode.toUpperCase(Locale.ROOT)));
+        } catch (IllegalArgumentException e) {
+            // unknown code: keep dollars formatting but show the code
+            return currencyCode.toUpperCase(Locale.ROOT) + " " + (amount == null ? "0.00" : amount.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
+        }
+        return format.format(amount == null ? BigDecimal.ZERO : amount);
+    }
+
+    static String esc(String value) {
+        if (value == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(value.length());
+        for (char c : value.toCharArray()) {
+            switch (c) {
+                case '&' -> out.append("&amp;");
+                case '<' -> out.append("&lt;");
+                case '>' -> out.append("&gt;");
+                case '"' -> out.append("&quot;");
+                case '\'' -> out.append("&#39;");
+                default -> out.append(c);
+            }
+        }
+        return out.toString();
+    }
+}

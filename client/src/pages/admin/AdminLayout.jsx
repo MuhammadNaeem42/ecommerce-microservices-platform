@@ -20,6 +20,7 @@ import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import PeopleOutlined from '@mui/icons-material/PeopleOutlined';
 import RateReviewOutlined from '@mui/icons-material/RateReviewOutlined';
 import SellOutlined from '@mui/icons-material/SellOutlined';
+import MailOutlined from '@mui/icons-material/MailOutlined';
 import StorefrontOutlined from '@mui/icons-material/StorefrontOutlined';
 import { selectUser } from '../../app/authSlice';
 import { STORE_NAME } from '../../config';
@@ -35,6 +36,7 @@ const NAV = [
   { to: '/admin/discounts', label: 'Discount codes', icon: <SellOutlined /> },
   { to: '/admin/reviews', label: 'Reviews', icon: <RateReviewOutlined /> },
   { to: '/admin/users', label: 'Users', icon: <PeopleOutlined /> },
+  { to: '/admin/emails', label: 'Emails', icon: <MailOutlined /> },
 ];
 
 function Nav({ onNavigate }) {

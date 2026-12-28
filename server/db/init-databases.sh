@@ -75,6 +75,7 @@ service_database review_db review_svc REVIEW_DB_PASSWORD
 service_database wishlist_db wishlist_svc WISHLIST_DB_PASSWORD
 service_database discount_db discount_svc DISCOUNT_DB_PASSWORD
 service_database recommendation_db recommendation_svc RECOMMENDATION_DB_PASSWORD
+service_database notification_db notification_svc NOTIFICATION_DB_PASSWORD
 
 # Reviews, saved items and discount codes briefly lived in the shared database during development. Their
 # services start with fresh tables, so the old ones are dropped when empty and kept (with a warning) if not.
