@@ -41,6 +41,8 @@ public class SecurityConfig {
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/orders/track").permitAll()
                         .requestMatchers("/orders/**", "/orders").authenticated()
+                        // marketplace sellers: each request checks the caller runs a shop (SellerOrderService)
+                        .requestMatchers("/seller/**").authenticated()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().denyAll())
                 .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))

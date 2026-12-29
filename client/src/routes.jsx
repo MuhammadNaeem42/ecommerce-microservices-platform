@@ -61,8 +61,13 @@ export const router = createBrowserRouter([
           { path: 'products/new', lazy: lazyPage(() => import('./pages/seller/SellerProductFormPage')) },
           { path: 'products/:id', lazy: lazyPage(() => import('./pages/seller/SellerProductFormPage')) },
           { path: 'shop', lazy: lazyPage(() => import('./pages/seller/SellerPages'), 'SellerShopPage') },
+          { path: 'orders', lazy: lazyPage(() => import('./pages/seller/SellerOrderPages'), 'SellerOrdersPage') },
+          { path: 'orders/:id', lazy: lazyPage(() => import('./pages/seller/SellerOrderPages'), 'SellerOrderPage') },
+          { path: 'customers', lazy: lazyPage(() => import('./pages/seller/SellerOrderPages'), 'SellerCustomersPage') },
         ],
       },
+      // printed on its own, without the panel around it
+      { path: 'orders/:id/label', lazy: lazyPage(() => import('./pages/seller/ShippingLabel')) },
     ],
   },
   {

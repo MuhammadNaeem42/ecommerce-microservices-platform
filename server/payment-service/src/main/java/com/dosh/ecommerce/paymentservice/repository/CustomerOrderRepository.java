@@ -66,11 +66,11 @@ public interface CustomerOrderRepository extends JpaRepository<CustomerOrder, Lo
 
     long countByPaymentStatus(PaymentStatus status);
 
-    /** Whether the customer has a delivered, non-cancelled order containing the product. */
+    /** Whether the customer was delivered the product: its package arrived, in an order that wasn't cancelled. */
     @Query("""
-            select count(o) > 0 from CustomerOrder o join o.items i
+            select count(o) > 0 from CustomerOrder o join o.items i join i.subOrder s
             where o.username = :username and i.productId = :productId
-              and o.fulfillmentStatus = com.dosh.ecommerce.paymentservice.entity.FulfillmentStatus.DELIVERED
+              and s.status = com.dosh.ecommerce.paymentservice.entity.SubOrderStatus.DELIVERED
               and o.paymentStatus in :statuses
             """)
     boolean hasReceived(@Param("username") String username, @Param("productId") Long productId,

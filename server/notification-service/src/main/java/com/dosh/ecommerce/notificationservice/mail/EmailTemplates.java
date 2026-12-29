@@ -104,8 +104,40 @@ public class EmailTemplates {
                     intro.add("You don't need to pay anything.");
                 }
             }
+            case PACKAGE_SHIPPED -> {
+                PackageInfo k = o.pkg();
+                subject = "Part of your order #" + o.orderId() + " is on its way";
+                intro.add("Package " + k.number() + " of " + k.count() + ", from " + sender(k) + ", has been sent.");
+                if (k.trackingNumber() != null && !k.trackingNumber().isBlank()) {
+                    intro.add("Tracking number: " + (k.carrier() == null || k.carrier().isBlank() ? "" : k.carrier().trim() + " ")
+                            + k.trackingNumber().trim());
+                } else if (k.carrier() != null && !k.carrier().isBlank()) {
+                    intro.add("Courier: " + k.carrier().trim());
+                }
+                if (cash && positive(k.cashDue())) {
+                    intro.add("Please have " + money(k.cashDue(), currency) + " ready in cash for this package's courier.");
+                }
+            }
+            case PACKAGE_REJECTED -> {
+                PackageInfo k = o.pkg();
+                subject = "Part of your order #" + o.orderId() + " can't be sent";
+                intro.add(sender(k) + " can't send package " + k.number() + " of " + k.count() + " of your order.");
+                if (k.rejectReason() != null && !k.rejectReason().isBlank()) {
+                    intro.add("Reason: " + k.rejectReason().trim());
+                }
+                if (cash) {
+                    intro.add("You won't pay for these items. Your order's total is now " + money(o.total(), currency) + ".");
+                } else if (positive(k.refunded())) {
+                    intro.add("We've refunded " + money(k.refunded(), currency)
+                            + " to your card. Refunds usually show up within 5 to 10 business days.");
+                }
+                intro.add("The rest of your order is still on its way.");
+            }
             default -> throw new IllegalArgumentException("Unknown order event " + event);
         }
+        boolean packageEmail = event == OrderEvent.PACKAGE_SHIPPED || event == OrderEvent.PACKAGE_REJECTED;
+        List<Item> shown = packageEmail ? o.pkg().items() : o.items();
+        String heading = "Order #" + o.orderId() + (packageEmail ? ", package " + o.pkg().number() + " of " + o.pkg().count() : "");
 
         List<String[]> totals = new ArrayList<>();
         totals.add(new String[]{"Subtotal", money(o.subtotal(), currency)});
@@ -119,17 +151,21 @@ public class EmailTemplates {
             totals.add(new String[]{"Cash on delivery fee", money(o.paymentFee(), currency)});
         }
         totals.add(new String[]{"Total", money(o.total(), currency)});
+        if (event == OrderEvent.PACKAGE_SHIPPED) {
+            totals.clear(); // the order's totals are in its confirmation; this is about one package
+        }
 
         List<String> address = addressLines(o);
 
         // ---- text ----
         StringBuilder text = new StringBuilder(hi).append("\n\n");
         intro.forEach(line -> text.append(line).append("\n"));
-        text.append("\nOrder #").append(o.orderId()).append("\n");
-        for (Item i : o.items()) {
+        text.append("\n").append(heading).append("\n");
+        for (Item i : shown) {
             text.append("  ").append(i.quantity()).append(" × ").append(i.name())
                     .append(i.option() == null || i.option().isBlank() ? "" : " (" + i.option() + ")")
-                    .append("  ").append(money(i.lineTotal(), currency)).append("\n");
+                    .append("  ").append(money(i.lineTotal(), currency))
+                    .append(soldBy(i) == null || packageEmail ? "" : "  sold by " + soldBy(i)).append("\n");
         }
         text.append("\n");
         totals.forEach(t -> text.append(t[0]).append(": ").append(t[1]).append("\n"));
@@ -142,11 +178,13 @@ public class EmailTemplates {
 
         // ---- html ----
         StringBuilder rows = new StringBuilder();
-        for (Item i : o.items()) {
+        for (Item i : shown) {
             rows.append("<tr><td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE).append("\">")
                     .append("<strong>").append(esc(i.name())).append("</strong>")
                     .append(i.option() == null || i.option().isBlank() ? ""
                             : "<br><span style=\"color:" + MUTED + "\">" + esc(i.option()) + "</span>")
+                    .append(soldBy(i) == null || packageEmail ? ""
+                            : "<br><span style=\"color:" + MUTED + "\">Sold by " + esc(soldBy(i)) + "</span>")
                     .append("<br><span style=\"color:").append(MUTED).append("\">").append(i.quantity()).append(" × ")
                     .append(esc(money(i.unitPrice(), currency))).append("</span></td>")
                     .append("<td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE)
@@ -162,7 +200,7 @@ public class EmailTemplates {
         StringBuilder body = new StringBuilder();
         body.append(p(esc(hi)));
         intro.forEach(line -> body.append(p(esc(line))));
-        body.append("<h2 style=\"font-size:18px;margin:24px 0 8px\">Order #").append(o.orderId()).append("</h2>")
+        body.append("<h2 style=\"font-size:18px;margin:24px 0 8px\">").append(esc(heading)).append("</h2>")
                 .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\">")
                 .append(rows).append("</table>");
         if (!address.isEmpty()) {
@@ -378,6 +416,74 @@ public class EmailTemplates {
             html.append("<p style=\"margin:0 0 12px;color:").append(MUTED).append(";font-size:13px\">").append(esc(footnote)).append("</p>");
         }
         text.append(storeName).append("\n");
+        return new RenderedEmail(subject, text.toString(), page(subject, html.toString()));
+    }
+
+    private String sender(PackageInfo k) {
+        return k.seller() == null || k.seller().isBlank() ? storeName : k.seller().trim();
+    }
+
+    private static String soldBy(Item i) {
+        return i.soldBy() == null || i.soldBy().isBlank() ? null : i.soldBy().trim();
+    }
+
+    // ---- a seller's orders ----
+
+    public RenderedEmail sellerOrder(SellerOrderEmailRequest r) {
+        String currency = r.currency() == null || r.currency().isBlank() ? defaultCurrency : r.currency();
+        String shop = r.shopName().trim();
+        String link = publicUrl + "/seller/orders/" + r.subOrderId();
+        int units = r.items().stream().mapToInt(Item::quantity).sum();
+        String subject;
+        String linkLabel;
+        List<String> lines = new ArrayList<>();
+        if (r.event() == SellerOrderEvent.NEW_ORDER) {
+            subject = "New order #" + r.reference() + " for " + shop;
+            linkLabel = "Open the order";
+            lines.add("You have a new order on " + storeName + ": " + units + (units == 1 ? " item" : " items") + " for "
+                    + money(r.itemsTotal(), currency) + ".");
+            if (r.city() != null && !r.city().isBlank()) {
+                lines.add("It goes to " + r.city().trim()
+                        + (r.deliveryType() == null || r.deliveryType().isBlank() ? "" : ", " + r.deliveryType().trim()) + ".");
+            }
+            lines.add("CASH_ON_DELIVERY".equals(r.paymentMethod())
+                    ? "Cash on delivery: your courier collects " + money(r.cashToCollect(), currency) + " from the customer."
+                    : "The customer has paid by card.");
+            lines.add("Accept it in your seller panel, then pack it and send it. If you can't send it, reject it there "
+                    + "with the reason, so the customer knows straight away"
+                    + ("CASH_ON_DELIVERY".equals(r.paymentMethod()) ? "." : " and is refunded."));
+        } else {
+            subject = "Order #" + r.reference() + " was cancelled";
+            linkLabel = "See the order";
+            lines.add("Please don't send order #" + r.reference() + ": it was cancelled.");
+            if (r.note() != null && !r.note().isBlank()) {
+                lines.add("Reason: " + r.note().strip());
+            }
+            lines.add("Its items are back in your shop's stock.");
+        }
+        StringBuilder text = new StringBuilder("Hi " + shop + ",\n\n");
+        StringBuilder html = new StringBuilder(p(esc("Hi " + shop + ",")));
+        for (String line : lines) {
+            text.append(line).append("\n\n");
+            html.append(p(esc(line)));
+        }
+        text.append("Order #").append(r.reference()).append("\n");
+        StringBuilder rows = new StringBuilder();
+        for (Item i : r.items()) {
+            text.append("  ").append(i.quantity()).append(" × ").append(i.name())
+                    .append(i.option() == null || i.option().isBlank() ? "" : " (" + i.option() + ")").append("\n");
+            rows.append("<tr><td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE).append("\">")
+                    .append("<strong>").append(esc(i.name())).append("</strong>")
+                    .append(i.option() == null || i.option().isBlank() ? ""
+                            : "<br><span style=\"color:" + MUTED + "\">" + esc(i.option()) + "</span>")
+                    .append("</td><td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE)
+                    .append(";text-align:right;vertical-align:top\">× ").append(i.quantity()).append("</td></tr>");
+        }
+        html.append("<h2 style=\"font-size:18px;margin:24px 0 8px\">Order #").append(esc(r.reference())).append("</h2>")
+                .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\">")
+                .append(rows).append("</table>");
+        text.append("\n").append(linkLabel).append(": ").append(link).append("\n\n").append(storeName).append("\n");
+        html.append(button(link, linkLabel));
         return new RenderedEmail(subject, text.toString(), page(subject, html.toString()));
     }
 

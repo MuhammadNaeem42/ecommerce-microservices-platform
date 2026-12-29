@@ -14,7 +14,8 @@ public final class NotificationDtos {
     private NotificationDtos() {
     }
 
-    public enum OrderEvent { PLACED, SHIPPED, DELIVERED, CANCELLED }
+    /** PACKAGE_*: one package of an order sent in several (see OrderDetails.pkg). */
+    public enum OrderEvent { PLACED, SHIPPED, DELIVERED, CANCELLED, PACKAGE_SHIPPED, PACKAGE_REJECTED }
 
     /** key: the same key twice sends one email (callers retry until they hear back). */
     public record OrderEmailRequest(
@@ -48,13 +49,25 @@ public final class NotificationDtos {
             @Size(max = 100) String carrier,
             @Size(max = 100) String trackingNumber,
             @Size(max = 500) String cancelReason,
-            Instant returnBy) {
+            Instant returnBy,
+            @Valid PackageInfo pkg) {
+    }
+
+    /**
+     * The package a PACKAGE_* email is about. seller: the shop sending it (null: the store itself). refunded: what a
+     * rejected package gave back (card) or took off the bill (cash). cashDue: what to pay this package's courier.
+     */
+    public record PackageInfo(@Min(1) int number, @Min(1) int count, @Size(max = 60) String seller,
+                              @NotEmpty @Size(max = 100) List<@Valid @NotNull Item> items,
+                              @Size(max = 100) String carrier, @Size(max = 100) String trackingNumber,
+                              @Size(max = 500) String rejectReason, BigDecimal refunded, BigDecimal cashDue) {
     }
 
     /** option: the colour/size, e.g. "Black, M". */
+    /** soldBy: the marketplace shop sending it (null: the store's own). */
     public record Item(@NotBlank @Size(max = 255) String name, @Size(max = 255) String brand,
                        @Size(max = 60) String option, @Min(1) int quantity, @NotNull BigDecimal unitPrice,
-                       @NotNull BigDecimal lineTotal) {
+                       @NotNull BigDecimal lineTotal, @Size(max = 60) String soldBy) {
     }
 
     public record Address(@Size(max = 255) String line1, @Size(max = 255) String line2, @Size(max = 100) String city,
@@ -167,5 +180,29 @@ public final class NotificationDtos {
     }
 
     public record PageResponse<T>(List<T> items, long total, int page, int size) {
+    }
+
+    public enum SellerOrderEvent { NEW_ORDER, CANCELLED }
+
+    /**
+     * To a marketplace seller about their part of an order. reference: "16-2" (order 16, package 2). cashToCollect: for
+     * cash on delivery, what their courier collects. note: why it was cancelled.
+     */
+    public record SellerOrderEmailRequest(
+            @NotBlank @Size(max = 120) String key,
+            @NotBlank @Email @Size(max = 254) String to,
+            @NotNull SellerOrderEvent event,
+            @NotBlank @Size(max = 60) String shopName,
+            @NotNull Long orderId,
+            @NotNull Long subOrderId,
+            @NotBlank @Size(max = 30) String reference,
+            @NotEmpty @Size(max = 100) List<@Valid @NotNull Item> items,
+            @NotNull BigDecimal itemsTotal,
+            @Size(max = 3) String currency,
+            @NotBlank String paymentMethod,
+            BigDecimal cashToCollect,
+            @Size(max = 100) String deliveryType,
+            @Size(max = 100) String city,
+            @Size(max = 500) String note) {
     }
 }

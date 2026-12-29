@@ -26,11 +26,30 @@ public class NotificationClient {
                                List<Item> items, BigDecimal subtotal, String discountCode, BigDecimal discount,
                                String deliveryType, BigDecimal deliveryCharge, BigDecimal paymentFee, BigDecimal total,
                                BigDecimal refunded, String currency, Address address, String carrier,
-                               String trackingNumber, String cancelReason, Instant returnBy) {
+                               String trackingNumber, String cancelReason, Instant returnBy, PackageDetails pkg) {
     }
 
+    /** soldBy: the shop sending it, null for the store's own items. */
     public record Item(String name, String brand, String option, int quantity, BigDecimal unitPrice,
-                       BigDecimal lineTotal) {
+                       BigDecimal lineTotal, String soldBy) {
+    }
+
+    /**
+     * One package of an order sent in several (PACKAGE_SHIPPED, PACKAGE_REJECTED). seller: the shop sending it, null
+     * for the store. refunded: what a rejected package gave back. cashDue: what the customer pays its courier.
+     */
+    public record PackageDetails(int number, int count, String seller, List<Item> items, String carrier,
+                                 String trackingNumber, String rejectReason, BigDecimal refunded, BigDecimal cashDue) {
+    }
+
+    /**
+     * To a marketplace seller about their part of an order. event: NEW_ORDER or CANCELLED. reference: "16-2".
+     * cashToCollect: for cash on delivery, what the courier collects for this package.
+     */
+    public record SellerOrderEmail(String key, String to, String event, String shopName, Long orderId, Long subOrderId,
+                                   String reference, List<Item> items, BigDecimal itemsTotal, String currency,
+                                   String paymentMethod, BigDecimal cashToCollect, String deliveryType, String city,
+                                   String note) {
     }
 
     public record Address(String line1, String line2, String city, String state, String zip) {
@@ -66,6 +85,21 @@ public class NotificationClient {
         }
         try {
             rest.post().uri("/internal/emails/return").header("X-Internal-Api-Key", internalKey)
+                    .body(email).retrieve().toBodilessEntity();
+            return true;
+        } catch (RestClientException e) {
+            log.warn("Could not hand email {} to notification-service (will retry): {}", email.key(), e.getMessage());
+            return false;
+        }
+    }
+
+    /** False if notification-service could not take the email; OrderEvents asks again later. */
+    public boolean sellerOrderEmail(SellerOrderEmail email) {
+        if (internalKey.isEmpty()) {
+            return false;
+        }
+        try {
+            rest.post().uri("/internal/emails/seller-order").header("X-Internal-Api-Key", internalKey)
                     .body(email).retrieve().toBodilessEntity();
             return true;
         } catch (RestClientException e) {

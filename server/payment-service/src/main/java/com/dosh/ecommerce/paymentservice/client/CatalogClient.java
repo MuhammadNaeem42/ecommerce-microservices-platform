@@ -23,21 +23,32 @@ public class CatalogClient {
 
     private static final Logger log = LoggerFactory.getLogger(CatalogClient.class);
 
-    /** variants: the product's colours and sizes (empty when it is sold as one item). */
+    /**
+     * variants: the product's colours and sizes (empty when it is sold as one item). seller: the marketplace shop
+     * selling it, null for the store's own products.
+     */
     public record CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
-                                 boolean active, List<CatalogVariant> variants) {
+                                 boolean active, List<CatalogVariant> variants, CatalogSeller seller) {
         public CatalogProduct {
             variants = variants == null ? List.of() : List.copyOf(variants);
         }
 
         public CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
+                              boolean active, List<CatalogVariant> variants) {
+            this(id, name, price, imageUrl, brand, stock, active, variants, null);
+        }
+
+        public CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
                               boolean active) {
-            this(id, name, price, imageUrl, brand, stock, active, List.of());
+            this(id, name, price, imageUrl, brand, stock, active, List.of(), null);
         }
 
         public Optional<CatalogVariant> variant(Long variantId) {
             return variants.stream().filter(v -> v.id().equals(variantId)).findFirst();
         }
+    }
+
+    public record CatalogSeller(Long id, String name, String slug) {
     }
 
     public record CatalogVariant(Long id, String color, String size, int stock) {

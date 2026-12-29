@@ -53,7 +53,12 @@ public class EmailOutbox {
             case SHIPPED -> EmailKind.ORDER_SHIPPED;
             case DELIVERED -> EmailKind.ORDER_DELIVERED;
             case CANCELLED -> EmailKind.ORDER_CANCELLED;
+            case PACKAGE_SHIPPED -> EmailKind.ORDER_PACKAGE_SHIPPED;
+            case PACKAGE_REJECTED -> EmailKind.ORDER_PACKAGE_REJECTED;
         };
+        if ((r.event() == OrderEvent.PACKAGE_SHIPPED || r.event() == OrderEvent.PACKAGE_REJECTED) && r.order().pkg() == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "A package email needs the package.");
+        }
         return queue(r.key(), () -> new EmailMessage(r.key(), kind, normalize(r.to()), templates.order(r.event(), r.order()),
                 "order-" + r.order().orderId(), false, null));
     }
@@ -83,6 +88,12 @@ public class EmailOutbox {
         EmailKind kind = EmailKind.valueOf("SELLER_" + r.event().name());
         return queue(r.key(), () -> new EmailMessage(r.key(), kind, normalize(r.to()), templates.seller(r),
                 "shop-" + r.shopId(), false, null));
+    }
+
+    public EmailQueued queueSellerOrderEmail(SellerOrderEmailRequest r) {
+        EmailKind kind = r.event() == SellerOrderEvent.NEW_ORDER ? EmailKind.SELLER_NEW_ORDER : EmailKind.SELLER_ORDER_CANCELLED;
+        return queue(r.key(), () -> new EmailMessage(r.key(), kind, normalize(r.to()), templates.sellerOrder(r),
+                "order-" + r.orderId(), false, null));
     }
 
     public EmailQueued queuePasswordReset(PasswordResetEmailRequest r) {

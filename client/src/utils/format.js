@@ -30,6 +30,26 @@ const FULFILLMENT = {
   CANCELLED: { label: 'Cancelled', color: 'error' },
 };
 
+/** One seller's package of an order (marketplace orders are sent in one package per seller). */
+const PACKAGE = {
+  NEW: { label: 'New', color: 'warning' },
+  ACCEPTED: { label: 'Accepted', color: 'info' },
+  PACKED: { label: 'Packed', color: 'info' },
+  SHIPPED: { label: 'Shipped', color: 'primary' },
+  DELIVERED: { label: 'Delivered', color: 'success' },
+  REJECTED: { label: 'Rejected', color: 'error' },
+  CANCELLED: { label: 'Cancelled', color: 'error' },
+};
+
+export const packageStatus = (s) => PACKAGE[s] ?? { label: s, color: 'default' };
+/** The same, in the customer's words. */
+const PACKAGE_FOR_CUSTOMER = {
+  NEW: 'Ordered', ACCEPTED: 'Being prepared', PACKED: 'Being prepared', SHIPPED: 'On its way',
+  DELIVERED: 'Delivered', REJECTED: "Can't be sent", CANCELLED: 'Cancelled',
+};
+export const customerPackageLabel = (s) => PACKAGE_FOR_CUSTOMER[s] ?? packageStatus(s).label;
+/** The steps a package can be put at (rejecting and cancelling have their own buttons). */
+export const PACKAGE_STEPS = ['NEW', 'ACCEPTED', 'PACKED', 'SHIPPED', 'DELIVERED'];
 export const paymentStatus = (s) => PAYMENT[s] ?? { label: s, color: 'default' };
 export const fulfillmentStatus = (s) => FULFILLMENT[s] ?? { label: s, color: 'default' };
 export const PAYMENT_STATUSES = Object.keys(PAYMENT);

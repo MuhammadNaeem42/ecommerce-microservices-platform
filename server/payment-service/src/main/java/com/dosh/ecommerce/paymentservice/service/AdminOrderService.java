@@ -28,10 +28,13 @@ public class AdminOrderService {
     private final OrderRefundRepository refunds;
     private final RefundService refundService;
     private final OrderCancellation cancellation;
+    private final SubOrderService subOrderService;
     private final TransactionTemplate tx;
 
     public AdminOrderService(CustomerOrderRepository orders, OrderRefundRepository refunds,
-                             RefundService refundService, OrderCancellation cancellation, TransactionTemplate tx) {
+                             RefundService refundService, OrderCancellation cancellation,
+                             SubOrderService subOrderService, TransactionTemplate tx) {
+        this.subOrderService = subOrderService;
         this.orders = orders;
         this.refunds = refunds;
         this.refundService = refundService;
@@ -39,9 +42,28 @@ public class AdminOrderService {
         this.tx = tx;
     }
 
+    /** seller: "store" (orders with the store's own items), "shops" (with any shop's), a shop's id, or blank for all. */
     public PageResponse<OrderRow> list(String q, PaymentStatus payment, FulfillmentStatus fulfillment,
-                                       boolean includeUnpaid, int page, int size) {
-        Page<CustomerOrder> result = orders.findAll(filter(q, payment, fulfillment, includeUnpaid), PageRequest.of(Math.max(page, 0),
+                                       boolean includeUnpaid, String seller, int page, int size) {
+        Specification<CustomerOrder> spec = filter(q, payment, fulfillment, includeUnpaid);
+        if (seller != null && !seller.isBlank()) {
+            String who = seller.trim().toLowerCase(Locale.ROOT);
+            if (!who.equals("store") && !who.equals("shops") && !who.matches("\\d{1,18}")) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Unknown seller filter.");
+            }
+            spec = spec.and((root, cq, cb) -> {
+                var sub = cq.subquery(Long.class);
+                var s = sub.from(SubOrder.class);
+                var sellerId = s.<Long>get("sellerId");
+                sub.select(s.get("id")).where(cb.equal(s.get("order"), root), switch (who) {
+                    case "store" -> cb.isNull(sellerId);
+                    case "shops" -> cb.isNotNull(sellerId);
+                    default -> cb.equal(sellerId, Long.valueOf(who));
+                });
+                return cb.exists(sub);
+            });
+        }
+        Page<CustomerOrder> result = orders.findAll(spec, PageRequest.of(Math.max(page, 0),
                 Math.min(Math.max(size, 1), 100), Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))));
         return new PageResponse<>(result.getContent().stream().map(OrderViews::row).toList(),
                 result.getTotalElements(), result.getNumber(), result.getSize());
@@ -94,29 +116,39 @@ public class AdminOrderService {
             if (order.getFulfillmentStatus() == FulfillmentStatus.CANCELLED) {
                 throw new ApiException(HttpStatus.CONFLICT, "This order was cancelled.");
             }
-            order.setFulfillmentStatus(request.status());
-            if (request.carrier() != null) {
-                order.setCarrier(blankToNull(request.carrier()));
-            }
-            if (request.trackingNumber() != null) {
-                order.setTrackingNumber(blankToNull(request.trackingNumber()));
-            }
+            // the whole order at once: every package still being sent moves to the same step
+            SubOrderStatus step = switch (request.status()) {
+                case UNFULFILLED -> SubOrderStatus.NEW;
+                case PROCESSING -> SubOrderStatus.ACCEPTED;
+                case SHIPPED -> SubOrderStatus.SHIPPED;
+                default -> SubOrderStatus.DELIVERED;
+            };
             Instant now = Instant.now();
-            switch (request.status()) {
-                case SHIPPED -> {
-                    if (order.getShippedAt() == null) order.setShippedAt(now);
-                    order.setDeliveredAt(null);
+            for (SubOrder sub : order.liveSubOrders()) {
+                sub.moveTo(step, now);
+                if (request.carrier() != null) {
+                    sub.setCarrier(blankToNull(request.carrier()));
                 }
-                case DELIVERED -> {
-                    if (order.getShippedAt() == null) order.setShippedAt(now);
-                    if (order.getDeliveredAt() == null) order.setDeliveredAt(now);
-                }
-                default -> {
-                    order.setShippedAt(null);
-                    order.setDeliveredAt(null);
+                if (request.trackingNumber() != null) {
+                    sub.setTrackingNumber(blankToNull(request.trackingNumber()));
                 }
             }
+            order.syncFulfillment();
         });
+        return get(id);
+    }
+
+    /** One package: forward or back to any step, with its courier and tracking number. */
+    public OrderView updatePackage(Long id, Long subOrderId, PackageStatusRequest request) {
+        subOrderService.setStatus(id, subOrderId, request.status(), request.carrier(), request.trackingNumber());
+        return get(id);
+    }
+
+    public OrderView rejectPackage(Long id, Long subOrderId, RejectRequest request, String admin) {
+        if (!subOrderService.orderIdFor(subOrderId, SubOrderService.Actor.admin(admin)).equals(id)) {
+            throw notFound();
+        }
+        subOrderService.reject(subOrderId, request.reason(), SubOrderService.Actor.admin(admin));
         return get(id);
     }
 
@@ -151,9 +183,9 @@ public class AdminOrderService {
             Instant now = Instant.now();
             order.setPaymentStatus(PaymentStatus.PAID);
             order.setPaidAt(now);
-            order.setFulfillmentStatus(FulfillmentStatus.DELIVERED);
-            if (order.getShippedAt() == null) order.setShippedAt(now);
-            if (order.getDeliveredAt() == null) order.setDeliveredAt(now);
+            order.liveSubOrders().stream().filter(sub -> sub.getStatus() != SubOrderStatus.DELIVERED)
+                    .forEach(sub -> sub.moveTo(SubOrderStatus.DELIVERED, now));
+            order.syncFulfillment();
         });
         log.info("Cash for order {} recorded by {}", id, admin);
         return get(id);

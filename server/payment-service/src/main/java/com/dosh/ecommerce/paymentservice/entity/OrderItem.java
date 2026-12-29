@@ -15,6 +15,11 @@ public class OrderItem {
     @JoinColumn(name = "order_id")
     private CustomerOrder order;
 
+    /** The package it is sent in (one per seller). Null only on orders from before packages, until startup fills it. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sub_order_id")
+    private SubOrder subOrder;
+
     @Column(nullable = false)
     private Long productId;
 
@@ -46,6 +51,13 @@ public class OrderItem {
     public Long getId() { return id; }
     public CustomerOrder getOrder() { return order; }
     void setOrder(CustomerOrder order) { this.order = order; }
+    public SubOrder getSubOrder() { return subOrder; }
+    public void setSubOrder(SubOrder subOrder) { this.subOrder = subOrder; }
+
+    /** Whether it is sent in that package (compared by id: a lazily loaded package can be a proxy). */
+    public boolean belongsTo(SubOrder s) {
+        return subOrder == s || (subOrder != null && s.getId() != null && s.getId().equals(subOrder.getId()));
+    }
     public Long getProductId() { return productId; }
     public void setProductId(Long productId) { this.productId = productId; }
     public String getProductName() { return productName; }
