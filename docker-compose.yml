@@ -131,8 +131,10 @@ services:
       # told when a product is deleted, so they drop its reviews and saved entries
       REVIEW_SERVICE_URL: http://review-service:9120
       WISHLIST_SERVICE_URL: http://wishlist-service:9110
-      # sends "it's back in stock" emails
+      # sends "it's back in stock" emails, and low-stock emails to the staff (the admins unless set)
       NOTIFICATION_SERVICE_URL: http://notification-service:9150
+      LOW_STOCK_EMAILS: ${LOW_STOCK_EMAILS:-${ADMIN_EMAILS:-}}
+      LOW_STOCK_THRESHOLD: ${LOW_STOCK_THRESHOLD:-5}
       UPLOADS_DIR: /data/uploads
       ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
     volumes:
@@ -278,6 +280,7 @@ services:
       SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
       MAIL_FROM: ${MAIL_FROM:-no-reply@example.com}
       STORE_NAME: ${STORE_NAME:-Storefront}
+      STORE_TIME_ZONE: ${STORE_TIME_ZONE:-UTC}
       PUBLIC_URL: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
       ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
 

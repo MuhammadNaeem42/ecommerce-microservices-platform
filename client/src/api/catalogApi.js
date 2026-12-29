@@ -65,7 +65,8 @@ export const catalogApi = api.injectEndpoints({
       invalidatesTags: ['AdminProducts', 'Catalog', 'Wishlist', 'AdminReviews'],
     }),
     getInventory: build.query({
-      query: (threshold = 5) => `catalog/admin/inventory?lowStockThreshold=${threshold}`,
+      // the store's low-stock threshold (LOW_STOCK_THRESHOLD), the same one its emails use
+      query: () => 'catalog/admin/inventory',
       providesTags: ['AdminProducts'],
     }),
     getBanners: build.query({ query: () => 'catalog/admin/banners', providesTags: ['Banners'] }),

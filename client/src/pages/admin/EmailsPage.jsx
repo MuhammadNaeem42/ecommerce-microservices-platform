@@ -31,12 +31,14 @@ import { useDebounced, useToast } from './helpers';
 const KIND = {
   ORDER_PLACED: 'Order confirmed',
   ORDER_SHIPPED: 'Order shipped',
+  ORDER_DELIVERED: 'Order delivered',
   ORDER_CANCELLED: 'Order cancelled',
   PASSWORD_RESET: 'Password reset',
   RETURN_APPROVED: 'Return approved',
   RETURN_REJECTED: 'Return rejected',
   RETURN_REFUNDED: 'Return refunded',
   BACK_IN_STOCK: 'Back in stock',
+  LOW_STOCK: 'Low stock (staff)',
 };
 const STATUS = {
   PENDING: { label: 'Waiting', color: 'default' },

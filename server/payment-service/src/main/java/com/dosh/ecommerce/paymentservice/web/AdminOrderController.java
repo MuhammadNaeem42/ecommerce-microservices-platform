@@ -4,10 +4,18 @@ import com.dosh.ecommerce.paymentservice.dto.OrderDtos.*;
 import com.dosh.ecommerce.paymentservice.entity.FulfillmentStatus;
 import com.dosh.ecommerce.paymentservice.entity.PaymentStatus;
 import com.dosh.ecommerce.paymentservice.service.AdminOrderService;
+import com.dosh.ecommerce.paymentservice.service.OrderExport;
 import com.dosh.ecommerce.paymentservice.service.StatsService;
 import jakarta.validation.Valid;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 
 /** Order administration. Every route requires the ADMIN role (see SecurityConfig). */
 @RestController
@@ -16,10 +24,31 @@ public class AdminOrderController {
 
     private final AdminOrderService admin;
     private final StatsService stats;
+    private final OrderExport export;
 
-    public AdminOrderController(AdminOrderService admin, StatsService stats) {
+    public AdminOrderController(AdminOrderService admin, StatsService stats, OrderExport export) {
         this.admin = admin;
         this.stats = stats;
+        this.export = export;
+    }
+
+    /** The orders matching the list's filters, created between from and to (days, both included), as CSV. */
+    @GetMapping("/orders/export")
+    public ResponseEntity<byte[]> export(@RequestParam(defaultValue = "ORDERS") OrderExport.Kind kind,
+                                         @RequestParam(defaultValue = "") String q,
+                                         @RequestParam(required = false) PaymentStatus paymentStatus,
+                                         @RequestParam(required = false) FulfillmentStatus fulfillmentStatus,
+                                         @RequestParam(defaultValue = "false") boolean includeUnpaid,
+                                         @RequestParam(required = false) LocalDate from,
+                                         @RequestParam(required = false) LocalDate to,
+                                         @RequestParam(required = false) String timeZone) {
+        OrderExport.Export file = export.export(kind, q, paymentStatus, fulfillmentStatus, includeUnpaid, from, to, timeZone);
+        return ResponseEntity.ok()
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.filename()).build().toString())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header("X-Order-Count", String.valueOf(file.orders()))
+                .body(file.content());
     }
 
     @GetMapping("/orders")

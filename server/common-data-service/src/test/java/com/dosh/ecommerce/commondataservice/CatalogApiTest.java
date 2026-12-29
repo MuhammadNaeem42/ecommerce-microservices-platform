@@ -5,6 +5,7 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import com.dosh.ecommerce.commondataservice.client.ProductEventsClient;
 import org.mockito.ArgumentCaptor;
+import com.dosh.ecommerce.commondataservice.service.LowStockAlerts;
 import com.dosh.ecommerce.commondataservice.service.StockAlertService;
 import com.dosh.ecommerce.commondataservice.client.NotificationClient;
 import com.dosh.ecommerce.commondataservice.repository.ProductDeletionRepository;
@@ -65,12 +66,15 @@ class CatalogApiTest {
     @Autowired
     private StockAlertService stockAlerts;
 
+    @Autowired
+    private LowStockAlerts lowStock;
+
     private final String admin = token("boss", "ADMIN");
     private final String user = token("jane", "USER");
 
     @BeforeEach
     void clean() {
-        for (String table : List.of("catalog_stock_alert", "catalog_product_deletion", "catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
+        for (String table : List.of("catalog_stock_alert", "catalog_low_stock_notice", "catalog_product_deletion", "catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
                 "catalog_product_variant", "catalog_product", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
             jdbc.execute("delete from " + table);
         }
@@ -199,7 +203,7 @@ class CatalogApiTest {
         as(admin, get("/admin/inventory").param("lowStockThreshold", "2"))
                 .andExpect(jsonPath("$.outOfStock").value(1))
                 .andExpect(jsonPath("$.lowStock").value(2))
-                .andExpect(jsonPath("$.lowStockProducts[0].name").value("Oxford Shirt"));
+                .andExpect(jsonPath("$.lowStockItems[0].name").value("Oxford Shirt"));
     }
 
     @Test
@@ -354,6 +358,79 @@ class CatalogApiTest {
         ArgumentCaptor<NotificationClient.BackInStockEmail> sent = ArgumentCaptor.forClass(NotificationClient.BackInStockEmail.class);
         verify(notifications, atLeast(0)).backInStock(sent.capture());
         return sent.getAllValues();
+    }
+
+    private List<NotificationClient.LowStockEmail> lowStockEmails() {
+        ArgumentCaptor<NotificationClient.LowStockEmail> sent = ArgumentCaptor.forClass(NotificationClient.LowStockEmail.class);
+        verify(notifications, atLeast(0)).lowStock(sent.capture());
+        return sent.getAllValues();
+    }
+
+    @Test
+    void staffAreToldOnceWhenAProductOrSizeRunsLow() throws Exception {
+        long dept = taxonomy("departments", "Women", false);
+        long cat = taxonomy("categories", "Tops", false);
+        long brand = taxonomy("brands", "Acme", false);
+        String teeJson = productJson("Cotton Tee", brand, dept, cat,
+                "[{\"color\":\"Black\",\"size\":\"M\",\"stock\":1},{\"color\":\"Black\",\"size\":\"L\",\"stock\":10}]");
+        String body = as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON).content(teeJson))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long tee = ((Number) JsonPath.read(body, "$.id")).longValue();
+        long m = ((Number) JsonPath.read(body, "$.variants[0].id")).longValue();
+        long l = ((Number) JsonPath.read(body, "$.variants[1].id")).longValue();
+        String toteJson = productJson("Canvas Tote", brand, dept, cat, "[]").replace("\"stock\":0", "\"stock\":2");
+        long tote = ((Number) JsonPath.read(as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON).content(toteJson))
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+        as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON)
+                .content(productJson("Wool Scarf", brand, dept, cat, "[]").replace("\"stock\":0", "\"stock\":50"))).andExpect(status().isCreated());
+        as(admin, post("/admin/products").contentType(MediaType.APPLICATION_JSON)
+                .content(productJson("Draft Hat", brand, dept, cat, "[]").replace("\"active\":true", "\"active\":false"))).andExpect(status().isCreated());
+
+        // the dashboard uses the same threshold (2 in tests) and counts sizes, not product totals
+        as(admin, get("/admin/inventory"))
+                .andExpect(jsonPath("$.lowStockThreshold").value(2))
+                .andExpect(jsonPath("$.lowStock").value(2))
+                .andExpect(jsonPath("$.lowStockItems[0].name").value("Cotton Tee"))
+                .andExpect(jsonPath("$.lowStockItems[0].option").value("Black, M"))
+                .andExpect(jsonPath("$.lowStockItems[1].name").value("Canvas Tote"));
+
+        // notification-service is down for the first person: nothing is marked, all of it is tried again
+        when(notifications.lowStock(any())).thenReturn(false, true);
+        assertThat(lowStock.check()).isZero();
+        assertThat(lowStock.check()).isEqualTo(2);
+        List<NotificationClient.LowStockEmail> sent = lowStockEmails();
+        assertThat(sent).extracting(NotificationClient.LowStockEmail::to)
+                .containsExactly("owner@example.test", "owner@example.test", "staff@example.test");
+        assertThat(sent.get(1).key()).isEqualTo(sent.get(0).key()).isNotEqualTo(sent.get(2).key()).startsWith("low-stock-");
+        NotificationClient.LowStockEmail email = sent.get(1);
+        assertThat(email.threshold()).isEqualTo(2);
+        assertThat(email.alreadyLow()).isZero();
+        assertThat(email.items()).extracting(NotificationClient.LowStockItem::name, NotificationClient.LowStockItem::option,
+                NotificationClient.LowStockItem::stock).containsExactly(
+                org.assertj.core.groups.Tuple.tuple("Cotton Tee", "Black, M", 1),
+                org.assertj.core.groups.Tuple.tuple("Canvas Tote", null, 2));
+
+        // told once: selling the last one does not send another
+        as(admin, put("/admin/products/" + tote).contentType(MediaType.APPLICATION_JSON).content(toteJson.replace("\"stock\":2", "\"stock\":0")))
+                .andExpect(status().isOk());
+        assertThat(lowStock.check()).isZero();
+
+        // restocked above the threshold, then low again: a new email, which says the tote was already low
+        String teeWith = productJson("Cotton Tee", brand, dept, cat,
+                "[{\"id\":%d,\"color\":\"Black\",\"size\":\"M\",\"stock\":%%d},{\"id\":%d,\"color\":\"Black\",\"size\":\"L\",\"stock\":10}]".formatted(m, l));
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content(teeWith.formatted(5))).andExpect(status().isOk());
+        assertThat(lowStock.check()).isZero();
+        as(admin, put("/admin/products/" + tee).contentType(MediaType.APPLICATION_JSON).content(teeWith.formatted(0))).andExpect(status().isOk());
+        assertThat(lowStock.check()).isEqualTo(1);
+        NotificationClient.LowStockEmail again = lowStockEmails().getLast();
+        assertThat(again.items()).hasSize(1);
+        assertThat(again.items().getFirst().stock()).isZero();
+        assertThat(again.alreadyLow()).isEqualTo(1);
+
+        // a deleted product is forgotten
+        as(admin, delete("/admin/products/" + tote)).andExpect(status().isNoContent());
+        lowStock.check();
+        assertThat(jdbc.queryForObject("select count(*) from catalog_low_stock_notice", Long.class)).isEqualTo(1);
     }
 
     @Test

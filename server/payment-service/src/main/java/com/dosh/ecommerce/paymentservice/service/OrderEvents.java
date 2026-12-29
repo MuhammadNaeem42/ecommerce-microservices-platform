@@ -9,6 +9,7 @@ import com.dosh.ecommerce.paymentservice.entity.OrderItem;
 import com.dosh.ecommerce.paymentservice.entity.PaymentStatus;
 import com.dosh.ecommerce.paymentservice.repository.CustomerOrderRepository;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -45,13 +46,16 @@ public class OrderEvents {
     private final DiscountClient discounts;
     private final RecommendationClient recommendations;
     private final NotificationClient notifications;
+    private final int returnWindowDays;
 
     public OrderEvents(CustomerOrderRepository orders, DiscountClient discounts,
-                       RecommendationClient recommendations, NotificationClient notifications) {
+                       RecommendationClient recommendations, NotificationClient notifications,
+                       @Value("${returns.window-days:30}") int returnWindowDays) {
         this.orders = orders;
         this.discounts = discounts;
         this.recommendations = recommendations;
         this.notifications = notifications;
+        this.returnWindowDays = returnWindowDays;
     }
 
     @Scheduled(fixedDelayString = "${order-events.interval-ms:10000}", initialDelay = 15000)
@@ -108,7 +112,7 @@ public class OrderEvents {
                 if (sent.contains(event)) {
                     continue;
                 }
-                if (!notifications.orderEmail(OrderEmails.email(order, event))) {
+                if (!notifications.orderEmail(OrderEmails.email(order, event, returnWindowDays))) {
                     done = false;
                     break; // keep the order of emails: the next ones wait for this one
                 }

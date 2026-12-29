@@ -11,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.text.NumberFormat;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Currency;
 import java.util.List;
@@ -27,17 +29,21 @@ public class EmailTemplates {
     private static final String MUTED = "#5B6B7F";
     private static final String LINE = "#D9E0E8";
     private static final String STITCH = "#E3A82B";
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.US);
 
     private final String storeName;
     private final String publicUrl;
     private final String defaultCurrency;
+    private final ZoneId zone;
 
     public EmailTemplates(@Value("${notifications.store-name:Storefront}") String storeName,
                           @Value("${notifications.public-url:http://localhost:3000}") String publicUrl,
-                          @Value("${notifications.store-currency:usd}") String defaultCurrency) {
+                          @Value("${notifications.store-currency:usd}") String defaultCurrency,
+                          @Value("${notifications.time-zone:UTC}") String timeZone) {
         this.storeName = storeName.isBlank() ? "Storefront" : storeName.trim();
         this.publicUrl = publicUrl.replaceAll("/+$", "");
         this.defaultCurrency = defaultCurrency;
+        this.zone = ZoneId.of(timeZone == null || timeZone.isBlank() ? "UTC" : timeZone.trim());
     }
 
     public String storeName() {
@@ -72,6 +78,17 @@ public class EmailTemplates {
                 }
                 if (cash) {
                     intro.add("Please have " + money(o.total(), currency) + " ready in cash for the courier.");
+                }
+            }
+            case DELIVERED -> {
+                subject = "Your order #" + o.orderId() + " has arrived";
+                intro.add("Your order has been delivered. We hope you love it.");
+                if (o.returnBy() != null) {
+                    intro.add("Not quite right? You can ask to return items from your order page until "
+                            + DATE.format(o.returnBy().atZone(zone)) + ".");
+                }
+                if (o.signedIn()) {
+                    intro.add("Once you've tried it, a review on the product's page helps other shoppers choose.");
                 }
             }
             case CANCELLED -> {
@@ -117,7 +134,7 @@ public class EmailTemplates {
         text.append("\n");
         totals.forEach(t -> text.append(t[0]).append(": ").append(t[1]).append("\n"));
         if (!address.isEmpty()) {
-            text.append("\nDelivering to:\n");
+            text.append("\n").append(event == OrderEvent.DELIVERED ? "Delivered to" : "Delivering to").append(":\n");
             address.forEach(line -> text.append("  ").append(line).append("\n"));
         }
         text.append("\n").append(linkLabel).append(": ").append(link).append("\n");
@@ -149,7 +166,8 @@ public class EmailTemplates {
                 .append("<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\">")
                 .append(rows).append("</table>");
         if (!address.isEmpty()) {
-            body.append("<h3 style=\"font-size:15px;margin:24px 0 4px\">Delivering to</h3>")
+            body.append("<h3 style=\"font-size:15px;margin:24px 0 4px\">")
+                    .append(event == OrderEvent.DELIVERED ? "Delivered to" : "Delivering to").append("</h3>")
                     .append(p(String.join("<br>", address.stream().map(EmailTemplates::esc).toList())));
         }
         body.append(button(link, linkLabel));
@@ -242,6 +260,52 @@ public class EmailTemplates {
         String html = page(subject, p("Hi,") + p(esc(news)) + button(link, "Shop it now")
                 + "<p style=\"margin:0 0 12px;color:" + MUTED + ";font-size:13px\">" + esc(note) + "</p>");
         return new RenderedEmail(subject, text, html);
+    }
+
+    // ---- low stock (for the store's staff) ----
+
+    public RenderedEmail lowStock(int threshold, List<LowStockItem> items, int alreadyLow) {
+        String subject = items.size() == 1
+                ? "Running low: " + label(items.getFirst())
+                : items.size() + " items are running low";
+        String lead = "These items are down to " + threshold + " or fewer:";
+        String already = alreadyLow == 0 ? null
+                : alreadyLow + (alreadyLow == 1 ? " other item was" : " other items were") + " already low (see earlier emails).";
+        String note = "You get one email when an item drops this low, and another only if it is restocked and drops "
+                + "again. Who gets these is set by LOW_STOCK_EMAILS, and how low by LOW_STOCK_THRESHOLD.";
+        String products = publicUrl + "/admin/products";
+
+        StringBuilder text = new StringBuilder("Hi,\n\n").append(lead).append("\n\n");
+        StringBuilder rows = new StringBuilder();
+        for (LowStockItem i : items) {
+            String left = i.stock() == 0 ? "Sold out" : i.stock() + " left";
+            String link = publicUrl + "/admin/products/" + i.productId();
+            text.append("  ").append(label(i)).append(": ").append(left).append("\n    ").append(link).append("\n");
+            rows.append("<tr><td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE).append("\">")
+                    .append("<a href=\"").append(esc(link)).append("\" style=\"color:").append(INK).append(";font-weight:700\">")
+                    .append(esc(i.name().trim())).append("</a>")
+                    .append(i.option() == null || i.option().isBlank() ? ""
+                            : "<br><span style=\"color:" + MUTED + "\">" + esc(i.option().trim()) + "</span>")
+                    .append("</td><td style=\"padding:8px 0;border-bottom:1px solid ").append(LINE)
+                    .append(";text-align:right;vertical-align:top;white-space:nowrap;")
+                    .append(i.stock() == 0 ? "color:#B42318;font-weight:700" : "").append("\">").append(esc(left)).append("</td></tr>");
+        }
+        if (already != null) {
+            text.append("\n").append(already).append("\n");
+        }
+        text.append("\nProducts: ").append(products).append("\n\n").append(note).append("\n\n").append(storeName).append("\n");
+
+        String html = page(subject, p("Hi,") + p(esc(lead))
+                + "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\">"
+                + rows + "</table>"
+                + (already == null ? "" : "<p style=\"margin:16px 0 0\">" + esc(already) + "</p>")
+                + button(products, "Open products")
+                + "<p style=\"margin:0 0 12px;color:" + MUTED + ";font-size:13px\">" + esc(note) + "</p>");
+        return new RenderedEmail(subject, text.toString(), html);
+    }
+
+    private static String label(LowStockItem i) {
+        return i.name().trim() + (i.option() == null || i.option().isBlank() ? "" : " (" + i.option().trim() + ")");
     }
 
     // ---- password reset ----
