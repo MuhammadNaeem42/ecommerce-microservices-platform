@@ -120,6 +120,23 @@ public final class NotificationDtos {
                                @Size(max = 60) String option, @Min(0) int stock) {
     }
 
+    public enum SellerEvent { APPLIED, APPROVED, REJECTED, SUSPENDED, REINSTATED }
+
+    /**
+     * News about a marketplace shop. APPLIED goes to one of the store's admins; the others go to the seller's contact
+     * address. note: the reason the store gave (rejected or suspended).
+     */
+    public record SellerEmailRequest(
+            @NotBlank @Size(max = 120) String key,
+            @NotBlank @Email @Size(max = 254) String to,
+            @NotNull SellerEvent event,
+            @NotNull Long shopId,
+            @NotBlank @Size(max = 60) String shopName,
+            @NotBlank @Size(max = 70) String shopSlug,
+            @NotBlank @Size(max = 100) String ownerUsername,
+            @Size(max = 500) String note) {
+    }
+
     /** token: the secret from the reset link; it is only put in the email, never shown to admins. */
     public record PasswordResetEmailRequest(
             @NotBlank @Size(max = 120) String key,

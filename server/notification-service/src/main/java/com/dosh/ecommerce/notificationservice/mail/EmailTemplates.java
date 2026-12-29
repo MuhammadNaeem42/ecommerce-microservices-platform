@@ -308,6 +308,79 @@ public class EmailTemplates {
         return i.name().trim() + (i.option() == null || i.option().isBlank() ? "" : " (" + i.option().trim() + ")");
     }
 
+    // ---- marketplace shops ----
+
+    public RenderedEmail seller(SellerEmailRequest r) {
+        String shop = r.shopName().trim();
+        String dashboard = publicUrl + "/seller";
+        String shopPage = publicUrl + "/shops/" + r.shopSlug();
+        String reason = r.note() == null || r.note().isBlank() ? null : r.note().strip();
+        String subject;
+        List<String> lines = new ArrayList<>();
+        String link;
+        String linkLabel;
+        String footnote = null;
+        switch (r.event()) {
+            case APPLIED -> {
+                subject = "New seller application: " + shop;
+                lines.add(r.ownerUsername().trim() + " applied to sell on " + storeName + " as \"" + shop + "\".");
+                lines.add("Their products can't go on sale until you approve the shop.");
+                link = publicUrl + "/admin/sellers/" + r.shopId();
+                linkLabel = "Review the application";
+                footnote = "You get these because your address is in ADMIN_EMAILS.";
+            }
+            case APPROVED -> {
+                subject = "Your shop " + shop + " is open";
+                lines.add("Good news: " + storeName + " approved your shop.");
+                lines.add("Add your products from your seller dashboard. Shoppers will find them in the store and on "
+                        + "your shop page: " + shopPage);
+                link = dashboard;
+                linkLabel = "Add your products";
+            }
+            case REJECTED -> {
+                subject = "About your shop application: " + shop;
+                lines.add(storeName + " can't open your shop as it is.");
+                if (reason != null) {
+                    lines.add("Reason: " + reason);
+                }
+                lines.add("You can change your application and send it again.");
+                link = publicUrl + "/sell";
+                linkLabel = "Update your application";
+            }
+            case SUSPENDED -> {
+                subject = "Your shop " + shop + " is paused";
+                lines.add(storeName + " has paused your shop, so shoppers can't see or buy its products for now.");
+                if (reason != null) {
+                    lines.add("Reason: " + reason);
+                }
+                lines.add("Your products are kept. If the shop is reinstated, the ones you had on sale come back as they were.");
+                link = dashboard;
+                linkLabel = "See your shop";
+            }
+            case REINSTATED -> {
+                subject = "Your shop " + shop + " is open again";
+                lines.add(storeName + " has reinstated your shop. The products you had on sale are back in the store.");
+                link = shopPage;
+                linkLabel = "See your shop page";
+            }
+            default -> throw new IllegalArgumentException("Unknown seller event " + r.event());
+        }
+        StringBuilder text = new StringBuilder("Hi,\n\n");
+        StringBuilder html = new StringBuilder(p("Hi,"));
+        for (String line : lines) {
+            text.append(line).append("\n\n");
+            html.append(p(esc(line)));
+        }
+        text.append(linkLabel).append(": ").append(link).append("\n\n");
+        html.append(button(link, linkLabel));
+        if (footnote != null) {
+            text.append(footnote).append("\n\n");
+            html.append("<p style=\"margin:0 0 12px;color:").append(MUTED).append(";font-size:13px\">").append(esc(footnote)).append("</p>");
+        }
+        text.append(storeName).append("\n");
+        return new RenderedEmail(subject, text.toString(), page(subject, html.toString()));
+    }
+
     // ---- password reset ----
 
     public RenderedEmail passwordReset(String firstName, String token, Instant expiresAt) {

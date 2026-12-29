@@ -227,6 +227,54 @@ class NotificationApiTest {
                 .andExpect(status().isBadRequest());
     }
 
+    private static String sellerEmail(String key, String to, String event, String note) {
+        return """
+                {"key":"%s","to":"%s","event":"%s","shopId":4,"shopName":"Noir <Coffee>","shopSlug":"noir-coffee",
+                 "ownerUsername":"jane","note":%s}""".formatted(key, to, event, note == null ? "null" : "\"" + note + "\"");
+    }
+
+    @Test
+    void storeAdminsHearOfApplicationsAndSellersOfTheDecisions() throws Exception {
+        internal("/internal/emails/seller", sellerEmail("shop-4-applied-1-ab", "Boss@Example.com", "APPLIED", null))
+                .andExpect(status().isAccepted());
+        EmailMessage applied = emails.findByDedupeKey("shop-4-applied-1-ab").orElseThrow();
+        assertThat(applied.getKind()).isEqualTo(EmailKind.SELLER_APPLIED);
+        assertThat(applied.getRecipient()).isEqualTo("boss@example.com");
+        assertThat(applied.getReference()).isEqualTo("shop-4");
+        assertThat(applied.getSubject()).isEqualTo("New seller application: Noir <Coffee>");
+        assertThat(applied.getTextBody()).contains("jane applied to sell on", "as \"Noir <Coffee>\"",
+                "Review the application: https://shop.example.test/admin/sellers/4", "ADMIN_EMAILS");
+        assertThat(applied.getHtmlBody()).contains("Noir &lt;Coffee&gt;").doesNotContain("<Coffee>");
+
+        internal("/internal/emails/seller", sellerEmail("shop-4-1-REJECTED", "jane@example.com", "REJECTED", "Add photos"))
+                .andExpect(status().isAccepted());
+        EmailMessage rejected = emails.findByDedupeKey("shop-4-1-REJECTED").orElseThrow();
+        assertThat(rejected.getKind()).isEqualTo(EmailKind.SELLER_REJECTED);
+        assertThat(rejected.getTextBody()).contains("Reason: Add photos", "send it again",
+                "Update your application: https://shop.example.test/sell");
+
+        internal("/internal/emails/seller", sellerEmail("shop-4-2-APPROVED", "jane@example.com", "APPROVED", null))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("shop-4-2-APPROVED").orElseThrow().getTextBody())
+                .contains("approved your shop", "https://shop.example.test/shops/noir-coffee",
+                        "Add your products: https://shop.example.test/seller").doesNotContain("Reason");
+        internal("/internal/emails/seller", sellerEmail("shop-4-3-SUSPENDED", "jane@example.com", "SUSPENDED", "Late orders"))
+                .andExpect(status().isAccepted());
+        EmailMessage suspended = emails.findByDedupeKey("shop-4-3-SUSPENDED").orElseThrow();
+        assertThat(suspended.getSubject()).isEqualTo("Your shop Noir <Coffee> is paused");
+        assertThat(suspended.getTextBody()).contains("Reason: Late orders", "come back as they were");
+        internal("/internal/emails/seller", sellerEmail("shop-4-4-REINSTATED", "jane@example.com", "REINSTATED", null))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("shop-4-4-REINSTATED").orElseThrow().getKind()).isEqualTo(EmailKind.SELLER_REINSTATED);
+
+        // the same key again is not a second email; unknown events are refused
+        internal("/internal/emails/seller", sellerEmail("shop-4-4-REINSTATED", "jane@example.com", "REINSTATED", null))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.duplicate").value(true));
+        internal("/internal/emails/seller", sellerEmail("shop-4-5-CLOSED", "jane@example.com", "CLOSED", null))
+                .andExpect(status().isBadRequest());
+        assertThat(emails.count()).isEqualTo(5);
+    }
+
     @Test
     void failedSendsAreRetriedLaterAndCanBeResentByAnAdmin() throws Exception {
         internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", "")).andExpect(status().isAccepted());

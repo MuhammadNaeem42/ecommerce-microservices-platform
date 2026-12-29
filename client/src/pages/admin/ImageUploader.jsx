@@ -20,9 +20,9 @@ const MAX_BYTES = 5 * 1024 * 1024;
 
 /**
  * Uploads images to the catalog service and keeps their URLs in order. With max=1 it behaves as a single
- * image picker. The first image is the one shoppers see on product cards.
+ * image picker. The first image is the one shoppers see on product cards. seller: upload as a marketplace seller.
  */
-export default function ImageUploader({ value = [], onChange, max = 8, ratio = '4 / 5', label = 'Images', error }) {
+export default function ImageUploader({ value = [], onChange, max = 8, ratio = '4 / 5', label = 'Images', error, seller = false }) {
   const input = useRef(null);
   const [upload] = useUploadImageMutation();
   const [uploading, setUploading] = useState(0);
@@ -42,7 +42,7 @@ export default function ImageUploader({ value = [], onChange, max = 8, ratio = '
     setUploading(picked.length);
     const urls = [];
     for (const file of picked) {
-      const result = await upload(file);
+      const result = await upload(seller ? { file, seller: true } : file);
       if (result.error) {
         setProblem(`${file.name}: ${errorMessage(result.error)}`);
         break;

@@ -81,17 +81,6 @@ services:
       timeout: 3s
       retries: 20
 
-  mongo-db:
-    image: mongo:8
-    restart: unless-stopped
-    volumes:
-      - mongo-data:/data/db
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
-      interval: 10s
-      timeout: 5s
-      retries: 20
-
   authentication-service:
     <<: *java-service
     build: ./server/authentication-service
@@ -179,21 +168,24 @@ services:
       COMMON_DATA_SERVICE_URL: http://common-data-service:9000
       ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
 
+  # Marketplace shops: applications, the admins' decisions and public shop pages. Tells the catalog each shop's
+  # status (its products are shown or hidden to match) and emails sellers and admins through notification-service.
   seller-account-service:
-    <<: *java-service
+    <<: *small-java-service
     build: ./server/seller-account-service
     depends_on:
       <<: *after-db-init
-      mongo-db:
-        condition: service_healthy
     environment:
       <<: *mysql
       DB_SCHEMA: seller_db
       DB_USER: seller_svc
       DB_PASS: ${SELLER_DB_PASSWORD}
-      MONGODB_URI: mongodb://mongo-db:27017/ecommerce_data
       JWT_SECRET: ${JWT_SECRET}
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      COMMON_DATA_SERVICE_URL: http://common-data-service:9000
+      NOTIFICATION_SERVICE_URL: http://notification-service:9150
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
 
   # Saved items ("wishlist") of signed-in customers.
   wishlist-service:
@@ -313,5 +305,4 @@ services:
 
 volumes:
   mysql-data:
-  mongo-data:
   catalog-uploads:

@@ -58,9 +58,10 @@ public class AdminCatalogController {
     public PageResponse<AdminProductRow> products(@RequestParam(defaultValue = "") String q,
                                                   @RequestParam(required = false) Boolean active,
                                                   @RequestParam(required = false) Integer maxStock,
+                                                  @RequestParam(required = false) String seller,
                                                   @RequestParam(defaultValue = "0") int page,
                                                   @RequestParam(defaultValue = "20") int size) {
-        return admin.listProducts(q, active, maxStock, page, size);
+        return admin.listProducts(q, active, maxStock, seller, page, size);
     }
 
     @GetMapping("/products/{id}")

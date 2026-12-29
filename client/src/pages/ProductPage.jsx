@@ -146,6 +146,11 @@ export default function ProductPage() {
             {product.brand.name}
           </Link>
           <Typography variant="h1" sx={{ mt: 0.5, fontSize: { xs: '2rem', md: '2.5rem' } }}>{product.name}</Typography>
+          {product.seller && (
+            <Typography sx={{ mt: 0.75, color: 'text.secondary' }}>
+              Sold by <Link component={RouterLink} to={`/shops/${product.seller.slug}`} sx={{ fontWeight: 700 }}>{product.seller.name}</Link>
+            </Typography>
+          )}
           {product.reviewCount > 0 && (
             <Link href="#reviews" underline="hover" sx={{ display: 'inline-block', mt: 1, color: 'text.secondary' }}>
               <StarRating rating={product.rating} count={product.reviewCount} />

@@ -50,10 +50,11 @@ public class CatalogController {
                                               @RequestParam(required = false) String sizes,
                                               @RequestParam(required = false) String colors,
                                               @RequestParam(required = false) String q,
+                                              @RequestParam(required = false) String seller,
                                               @RequestParam(defaultValue = "newest") String sort,
                                               @RequestParam(defaultValue = "0") int page,
                                               @RequestParam(defaultValue = "24") int size) {
-        ProductFilter filter = ProductFilter.of(department, category, brand, price, sizes, colors, q);
+        ProductFilter filter = ProductFilter.of(department, category, brand, price, sizes, colors, q, seller);
         SortOption sortOption = SortOption.fromId(sort);
         String key = "products:" + filter + ":" + sortOption + ":" + page + ":" + size;
         PageResponse<ProductCard> result = cache.get(key, ProductPage.class,
@@ -112,8 +113,9 @@ public class CatalogController {
                                   @RequestParam(required = false) String price,
                                   @RequestParam(required = false) String sizes,
                                   @RequestParam(required = false) String colors,
-                                  @RequestParam(required = false) String q) {
-        ProductFilter filter = ProductFilter.of(department, category, brand, price, sizes, colors, q);
+                                  @RequestParam(required = false) String q,
+                                  @RequestParam(required = false) String seller) {
+        ProductFilter filter = ProductFilter.of(department, category, brand, price, sizes, colors, q, seller);
         return cache.get("filters:" + filter, FilterResponse.class, () -> catalog.filters(filter));
     }
 

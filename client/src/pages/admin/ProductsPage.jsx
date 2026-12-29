@@ -20,6 +20,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import CheckroomOutlined from '@mui/icons-material/CheckroomOutlined';
 import { useGetAdminProductsQuery, useGetTaxonomyQuery } from '../../api/catalogApi';
 import { errorMessage } from '../../api/api';
+import { useGetAdminSellerQuery } from '../../api/sellerApi';
 import EmptyState from '../../components/EmptyState';
 import ProductImage from '../../components/ProductImage';
 import { money, shortDate } from '../../utils/format';
@@ -33,10 +34,14 @@ export default function ProductsPage() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get('q') ?? '');
   const status = params.get('status') ?? 'all';
+  // "store", "shops" or one shop's id
+  const seller = params.get('seller') ?? '';
+  const shopId = /^\d+$/.test(seller) ? seller : null;
+  const { data: shop } = useGetAdminSellerQuery(shopId, { skip: !shopId });
   const page = Number(params.get('page') ?? 0);
   const size = Number(params.get('size') ?? 20);
   const query = useDebounced(q.trim());
-  const { data, isLoading, isFetching, error } = useGetAdminProductsQuery({ q: query, ...STATUS[status], page, size });
+  const { data, isLoading, isFetching, error } = useGetAdminProductsQuery({ q: query, ...STATUS[status], seller, page, size });
   const { data: categories = [] } = useGetTaxonomyQuery('categories');
   const { data: brands = [] } = useGetTaxonomyQuery('brands');
   const { data: departments = [] } = useGetTaxonomyQuery('departments');
@@ -47,7 +52,7 @@ export default function ProductsPage() {
     Object.entries(changes).forEach(([k, v]) => (v === undefined || v === '' ? next.delete(k) : next.set(k, String(v))));
     setParams(next, { replace: true });
   };
-  const filtered = Boolean(query) || status !== 'all';
+  const filtered = Boolean(query) || status !== 'all' || Boolean(seller);
 
   return (
     <>
@@ -72,6 +77,12 @@ export default function ProductsPage() {
           <MenuItem value="hidden">Hidden</MenuItem>
           <MenuItem value="low">5 or fewer in stock</MenuItem>
           <MenuItem value="out">Out of stock</MenuItem>
+        </TextField>
+        <TextField select label="Sold by" value={seller} onChange={(e) => update({ seller: e.target.value, page: undefined })} sx={{ width: 220 }}>
+          <MenuItem value="">Anyone</MenuItem>
+          <MenuItem value="store">The store</MenuItem>
+          <MenuItem value="shops">Marketplace shops</MenuItem>
+          {shopId && <MenuItem value={shopId}>{shop?.name ?? `Shop #${shopId}`}</MenuItem>}
         </TextField>
       </Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage(error)}</Alert>}
@@ -104,7 +115,7 @@ export default function ProductsPage() {
                         <Box sx={{ minWidth: 0 }}>
                           <Typography component={RouterLink} to={`/admin/products/${p.id}`} onClick={(e) => e.stopPropagation()}
                             sx={{ fontWeight: 600, color: 'inherit', textDecoration: 'none', '&:hover': { textDecoration: 'underline' } }}>{p.name}</Typography>
-                          <Typography variant="body2" sx={{ color: 'text.secondary' }}>{p.brand}</Typography>
+                          <Typography variant="body2" sx={{ color: 'text.secondary' }}>{p.brand}{p.seller ? `, sold by ${p.seller}` : ''}</Typography>
                         </Box>
                       </Box>
                     </TableCell>
