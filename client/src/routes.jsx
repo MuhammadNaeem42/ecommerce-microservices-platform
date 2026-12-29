@@ -31,6 +31,8 @@ export const router = createBrowserRouter([
           { path: 'forgot-password', element: <ForgotPasswordPage /> },
           { path: 'reset-password', element: <ResetPasswordPage /> },
           { path: 'track-order', lazy: lazyPage(() => import('./pages/TrackOrderPage')) },
+          { path: 'shops/:slug', lazy: lazyPage(() => import('./pages/ShopPage')) },
+          { path: 'sell', lazy: lazyPage(() => import('./pages/seller/SellPage')) },
           {
             element: <RequireAuth />,
             children: [
@@ -41,6 +43,24 @@ export const router = createBrowserRouter([
             ],
           },
           { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+    ],
+  },
+  {
+    // each marketplace seller's own panel (their shop must be approved)
+    path: 'seller',
+    element: <RequireAuth />,
+    errorElement: <RouteError />,
+    children: [
+      {
+        lazy: lazyPage(() => import('./pages/seller/SellerLayout')),
+        children: [
+          { index: true, lazy: lazyPage(() => import('./pages/seller/SellerPages'), 'SellerHomePage') },
+          { path: 'products', lazy: lazyPage(() => import('./pages/seller/SellerPages'), 'SellerProductsPage') },
+          { path: 'products/new', lazy: lazyPage(() => import('./pages/seller/SellerProductFormPage')) },
+          { path: 'products/:id', lazy: lazyPage(() => import('./pages/seller/SellerProductFormPage')) },
+          { path: 'shop', lazy: lazyPage(() => import('./pages/seller/SellerPages'), 'SellerShopPage') },
         ],
       },
     ],
@@ -57,6 +77,8 @@ export const router = createBrowserRouter([
           { path: 'products', lazy: lazyPage(() => import('./pages/admin/ProductsPage')) },
           { path: 'products/new', lazy: lazyPage(() => import('./pages/admin/ProductFormPage')) },
           { path: 'products/:id', lazy: lazyPage(() => import('./pages/admin/ProductFormPage')) },
+          { path: 'sellers', lazy: lazyPage(() => import('./pages/admin/SellersPage')) },
+          { path: 'sellers/:id', lazy: lazyPage(() => import('./pages/admin/SellersPage'), 'SellerDetailPage') },
           { path: 'catalog', lazy: lazyPage(() => import('./pages/admin/CatalogSetupPage')) },
           { path: 'homepage', lazy: lazyPage(() => import('./pages/admin/BannersPage')) },
           { path: 'orders', lazy: lazyPage(() => import('./pages/admin/OrdersPage')) },

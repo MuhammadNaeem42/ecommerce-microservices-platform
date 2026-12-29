@@ -9,6 +9,8 @@ and pay by card through Stripe or in cash on delivery, with discount codes. They
 is confirmed, shipped or cancelled, can cancel an order until it is being prepared, and can rate and review
 what was delivered to them. Admins ship, refund and cancel orders, record cash payments, create discount
 codes, moderate reviews, manage user accounts, see every email sent and follow sales on a dashboard.
+It is also a marketplace: anyone with an account can apply to open a shop, and once an admin approves it they
+sell their own products beside the store's, with their shop's name on them and a shop page.
 
 Nothing is faked: there is no sample catalog, and every price is read from the catalog on the server
 when an order is placed.
@@ -16,7 +18,7 @@ when an order is placed.
 ## Stack
 
 - **Backend:** Java 25, Spring Boot 4.2, Spring Security 7, Spring Data JPA, MySQL 8.4, Redis 8 (catalog cache),
-  MongoDB 8 (seller service), Stripe Java SDK, JJWT
+  Stripe Java SDK, JJWT
 - **Frontend:** React 19, Vite 8, MUI 9 with MUI X Charts, Redux Toolkit (RTK Query), React Router 8,
   React Hook Form, Stripe Elements
 - **Runtime:** Docker Compose, with nginx serving the app and routing `/api/*` to the services
@@ -33,9 +35,9 @@ when an order is placed.
 | `wishlist-service` | 9110 | MySQL `wishlist_db` | Saved items of signed-in customers |
 | `discount-service` | 9130 | MySQL `discount_db` | Discount codes, their rules and uses |
 | `recommendation-service` | 9140 | MySQL `recommendation_db` | "Customers also bought", learned from placed orders |
-| `notification-service` | 9150 | MySQL `notification_db` | Customer emails (order confirmed, shipped, cancelled; password reset links), with retries and an admin log |
+| `notification-service` | 9150 | MySQL `notification_db` | Emails to customers (orders, returns, password reset links), sellers and staff, with retries and an admin log |
 | `search-suggestion-service` | 10000 | in memory | Type-ahead suggestions, rebuilt from the catalog every 10 seconds |
-| `seller-account-service` | 7500 | MySQL `seller_db`, MongoDB | Seller accounts, reviews, buyer–seller messages, notifications (API only) |
+| `seller-account-service` | 7500 | MySQL `seller_db` | Marketplace shops: applications, approval and suspension, shop pages |
 
 **Each service owns its data.** Every service has its own database and its own MySQL user, which can reach
 that database only (one MySQL server runs them all; `db-init` creates the databases and users on start).
@@ -54,6 +56,8 @@ How they work together:
   changed every few seconds, retrying until the other service answers (a transactional outbox). Only order
   references and product ids go to recommendations and discounts; notifications gets what the email shows.
 - **Auth → notifications**: password reset emails.
+- **Sellers → catalog, notifications**: each shop's name and status (the catalog shows or hides the shop's
+  products to match), and the emails about applications and decisions, sent and retried until they arrive.
 
 A service that is down never loses an update: ratings, product deletions and order events are kept and sent
 again until they arrive. Admin is a role, not a service: each service checks the `ADMIN` role in the token
@@ -200,6 +204,29 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   are plain numbers, and text that a spreadsheet could run as a formula is made safe. The file holds customers'
   addresses and phone numbers, so keep it private.
 
+### Marketplace sellers
+
+- **Opening a shop**: anyone with an account can apply from **Sell on <store>** (in the footer and the account
+  menu) with a shop name, a description and an email for the store to reach them. One shop per account, and
+  shop names are unique. The admins in `ADMIN_EMAILS` are emailed and decide in **Admin → Sellers**: approve, or
+  reject with a reason, which the seller is emailed; they can change the application and send it again.
+- **The seller panel**: an approved seller signs in with their own account and gets their own back office at
+  `/seller` (**Seller panel** in the account menu), laid out like the admin panel: a dashboard (products for
+  sale, hidden and sold out, units sold, what is running low), their products, added and edited with the admins'
+  product form (photos, sizes and colours, stock) under the store's departments, categories and brands, and shop
+  settings (name, description, contact email, the shop page's address). A seller sees and changes only their own
+  shop and products.
+- **Shoppers** find sellers' products beside the store's, with **Sold by** linking to the shop's page
+  (`/shops/<shop>`). Admins can filter **Admin → Products** by shop and still edit any product.
+- **Suspending**: suspending a shop (with a reason, emailed to the seller) hides its products at once and stops
+  the seller changing them; reinstating it puts back exactly what was on sale. seller-account-service owns the
+  shops; the catalog keeps a copy of each shop's name and status, sent within seconds and retried until it
+  arrives.
+- **Not yet**: the store's admins handle orders for sellers' products for now; sellers' own orders, shipping,
+  commission and payouts come next. Low-stock emails cover the store's own products only.
+- **Upgrading**: the seller service no longer uses MongoDB. `docker compose up -d --remove-orphans` stops the old
+  MongoDB container, and `docker volume ls` shows its `mongo-data` volume, which can be removed by hand.
+
 ### Saved items, reviews and discount codes
 
 - **Saved items**: signed-in customers tap the heart on a product to keep it on their Saved page (up to 200).
@@ -251,7 +278,7 @@ can make other users admins. The dashboard lists what is left to set up before t
 |---|---|
 | `STORE_NAME` | Shown in the header, the browser tab and on Stripe receipts |
 | `WEB_PORT`, `PUBLIC_URL` | Port to serve on and the address people open |
-| `ADMIN_EMAILS` | Comma-separated emails that get admin rights |
+| `ADMIN_EMAILS` | Comma-separated emails that get admin rights; they are also emailed new seller applications |
 | `MYSQL_ROOT_PASSWORD`, `REDIS_PASSWORD` | Database admin credentials, used only inside the compose network |
 | `AUTH_DB_PASSWORD`, `CATALOG_DB_PASSWORD`, `ORDER_DB_PASSWORD`, `SELLER_DB_PASSWORD`, `REVIEW_DB_PASSWORD`, `WISHLIST_DB_PASSWORD`, `DISCOUNT_DB_PASSWORD`, `RECOMMENDATION_DB_PASSWORD`, `NOTIFICATION_DB_PASSWORD` | One per service's database user: `openssl rand -hex 24` each (letters, digits, `-` and `_` only) |
 | `JWT_SECRET` | Random string of 32+ characters: `openssl rand -base64 48` |
@@ -315,7 +342,9 @@ bag's stock and price syncing, stock per size and colour, safe redirects after s
 the address book and its one default, saved addresses at checkout, order emails and their retries, guest order
 tracking (only with the right email, never the address), back-in-stock emails (once per sign-up, per size), size
 guides, delivered emails (only for new orders), low-stock emails (once per drop, retried safely), the CSV export
-(columns, date range, formula-safe text), returns (the
+(columns, date range, formula-safe text), marketplace shops (one per account, unique names, approval and
+rejection with a reason, suspension that hides a shop's products and reinstatement that restores only what was on
+sale, sellers changing only their own products, emails retried with the same key), returns (the
 window, quantities, approval, refunds that are never sent twice, restocking only what the order took), verified-buyer
 reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
 events, ratings, product deletions).
@@ -330,9 +359,11 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `POST /api/auth/auth/password/reset`; admin: `GET /api/auth/admin/users`,
   `GET /api/auth/admin/users/stats`, `PATCH /api/auth/admin/users/{id}`
 - **Catalog** `GET /api/catalog/home`, `/navigation`, `/products` (filters `department`, `category`, `brand`,
-  `price`, `sizes`, `colors`, `q`), `/products/{id}`, `/products/lookup?ids=`, `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`,
-  `POST /api/catalog/stock-alerts`; admin: CRUD on `/admin/departments|categories|brands|products|banners`,
-  `PUT /admin/categories/{id}/size-guide`, `GET /admin/inventory`, `POST /admin/uploads`
+  `price`, `sizes`, `colors`, `q`, `seller` (a shop's address name)), `/products/{id}`, `/products/lookup?ids=`, `/filters`, `/search-terms`, `/recommendations?basedOn=&exclude=&limit=`,
+  `POST /api/catalog/stock-alerts`; sellers (signed in, own products only): `GET|POST /seller/products`,
+  `GET|PUT|DELETE /seller/products/{id}`, `GET /seller/departments|categories|brands`, `POST /seller/uploads`;
+  admin: CRUD on `/admin/departments|categories|brands|products|banners` (`/admin/products?seller=` `store`,
+  `shops` or a shop's id), `PUT /admin/categories/{id}/size-guide`, `GET /admin/inventory`, `POST /admin/uploads`
 - **Reviews** `GET /api/reviews/products/{id}/reviews`; signed in: `GET|PUT|DELETE /products/{id}/reviews/mine`;
   admin: `GET /admin/reviews`, `PATCH|DELETE /admin/reviews/{id}`
 - **Saved items** (signed in) `GET /api/wishlist/items`, `PUT|DELETE /items/{productId}`
@@ -350,9 +381,9 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `GET /admin/orders/export` (the list's filters, `kind` ORDERS or ITEMS, `from`, `to`, `timeZone`; CSV),
   `GET /admin/stats`, `GET /admin/returns` (`status`, `orderId`, `q`), `GET /admin/returns/counts`,
   `GET /admin/returns/{id}`, `POST /admin/returns/{id}/approve|reject|refund`
-- **Seller** `POST /api/seller/sellers`, `GET /sellers/me`, `GET|PUT /sellers/{id}`, `GET|POST /sellers/{id}/reviews`,
-  `GET|POST /sellers/{id}/messages`, `GET /sellers/{id}/notifications`, `POST /sellers/{id}/notifications`
-  (internal key)
+- **Sellers** `GET /api/seller/shops/{shop}`; signed in: `GET|POST|PUT /api/seller/sellers/me` (your shop, apply
+  or apply again, edit); admin: `GET /api/seller/admin/sellers` (`status`, `q`), `GET /admin/sellers/counts`,
+  `GET /admin/sellers/{id}`, `POST /admin/sellers/{id}/approve|reject|suspend|reinstate`
 
 ## Contributing
 

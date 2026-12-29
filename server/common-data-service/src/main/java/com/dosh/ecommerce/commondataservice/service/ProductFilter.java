@@ -17,26 +17,28 @@ import java.util.stream.Collectors;
  */
 public record ProductFilter(Set<String> departments, Set<String> categories, Set<String> brands,
                             Set<PriceRange> prices, Set<String> sizes, Set<String> colors, String query,
-                            boolean includeInactive) {
+                            boolean includeInactive, String seller) {
 
     public enum Facet { DEPARTMENT, CATEGORY, BRAND, PRICE, SIZE, COLOR }
 
     public static ProductFilter of(String departments, String categories, String brands, String prices, String query) {
-        return of(departments, categories, brands, prices, null, null, query);
+        return of(departments, categories, brands, prices, null, null, query, null);
     }
 
+    /** seller: a shop's slug, for that shop's products only (null for any). */
     public static ProductFilter of(String departments, String categories, String brands, String prices,
-                                   String sizes, String colors, String query) {
+                                   String sizes, String colors, String query, String seller) {
         return new ProductFilter(split(departments), split(categories), split(brands),
                 split(prices).stream().map(PriceRange::fromId).flatMap(Optional::stream)
                         .collect(Collectors.toCollection(() -> EnumSet.noneOf(PriceRange.class))),
-                lower(split(sizes)), lower(split(colors)), query == null ? "" : query.trim(), false);
+                lower(split(sizes)), lower(split(colors)), query == null ? "" : query.trim(), false,
+                seller == null || seller.isBlank() ? null : seller.trim().toLowerCase(Locale.ROOT));
     }
 
     /** Everything, hidden products included (the admin list). */
     public static ProductFilter adminSearch(String query) {
         return new ProductFilter(Set.of(), Set.of(), Set.of(), Set.of(), Set.of(), Set.of(),
-                query == null ? "" : query.trim(), true);
+                query == null ? "" : query.trim(), true, null);
     }
 
     public Specification<Product> specification() {
@@ -49,6 +51,9 @@ public record ProductFilter(Set<String> departments, Set<String> categories, Set
             List<Predicate> predicates = new ArrayList<>();
             if (!includeInactive) {
                 predicates.add(cb.isTrue(root.get("active")));
+            }
+            if (seller != null) {
+                predicates.add(cb.equal(root.get("seller").get("slug"), seller));
             }
             if (excluded != Facet.DEPARTMENT && !departments.isEmpty()) {
                 predicates.add(root.get("department").get("slug").in(departments));

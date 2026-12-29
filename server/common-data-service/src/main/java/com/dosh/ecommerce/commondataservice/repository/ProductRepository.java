@@ -15,7 +15,7 @@ import java.util.Optional;
 
 public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {
 
-    @EntityGraph(attributePaths = {"brand", "department", "category", "images"})
+    @EntityGraph(attributePaths = {"brand", "department", "category", "images", "seller"})
     @Query("select p from Product p where p.id = :id")
     Optional<Product> findDetailedById(@Param("id") Long id);
 
@@ -55,9 +55,39 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
     long countByActiveTrueAndStock(int stock);
 
-    /** Products sold as one item (no colours or sizes) that are on sale and down to the threshold or below. */
-    @Query("select p from Product p where p.active = true and p.stock <= :threshold and p.variants is empty")
+    /**
+     * The store's own products sold as one item (no colours or sizes) that are on sale and down to the threshold
+     * or below. Marketplace sellers look after their own stock.
+     */
+    @Query("select p from Product p where p.active = true and p.stock <= :threshold and p.variants is empty and p.seller is null")
     List<Product> findLowWithoutVariants(@Param("threshold") int threshold);
+
+    /** Hides the shop's products on sale, marking them to come back when the shop reopens. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Product p set p.active = false, p.pausedWithShop = true, p.updatedAt = :now
+            where p.seller.id = :sellerId and p.active = true
+            """)
+    int pauseForSeller(@Param("sellerId") Long sellerId, @Param("now") java.time.Instant now);
+
+    /** Shows again the products hidden when the shop was suspended (not those its seller hid). */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Product p set p.active = true, p.pausedWithShop = null, p.updatedAt = :now
+            where p.seller.id = :sellerId and p.pausedWithShop = true
+            """)
+    int resumeForSeller(@Param("sellerId") Long sellerId, @Param("now") java.time.Instant now);
+
+    long countBySellerId(Long sellerId);
+
+    long countBySellerIdAndActiveTrue(Long sellerId);
+
+    long countBySellerIdAndActiveTrueAndStock(Long sellerId, int stock);
+
+    long countBySellerIdAndActiveTrueAndStockLessThanEqual(Long sellerId, int stock);
+
+    @Query("select coalesce(sum(p.soldCount), 0) from Product p where p.seller.id = :sellerId")
+    long unitsSoldBySeller(@Param("sellerId") Long sellerId);
 
     /** Takes stock only when enough is left; returns 0 otherwise. Safe under concurrent checkouts. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)

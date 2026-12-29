@@ -34,7 +34,7 @@ public final class CatalogDtos {
     public record ProductDetail(Long id, String name, String description, BigDecimal price, List<String> images,
                                 Ref brand, Ref department, Ref category, int stock, boolean inStock,
                                 boolean active, List<ProductCard> related, BigDecimal rating, int reviewCount,
-                                List<VariantView> variants, SizeGuide sizeGuide) {
+                                List<VariantView> variants, SizeGuide sizeGuide, Ref seller) {
     }
 
     /** A category's size chart: column headings, then one row per size. */
@@ -178,13 +178,36 @@ public final class CatalogDtos {
 
     public record AdminProductRow(Long id, String name, String brand, String department, String category,
                                   BigDecimal price, int stock, int soldCount, boolean active, String imageUrl,
-                                  Instant updatedAt) {
+                                  Instant updatedAt, String seller) {
     }
 
     public record AdminProductDetail(Long id, String name, String description, Long brandId, Long departmentId,
                                      Long categoryId, BigDecimal price, int stock, int soldCount, boolean active,
                                      List<String> images, Instant createdAt, Instant updatedAt,
-                                     List<AdminVariantView> variants, long waitingForStock) {
+                                     List<AdminVariantView> variants, long waitingForStock, SellerView seller) {
+    }
+
+    /**
+     * The marketplace shop selling a product. open: approved and not suspended. pausedWithShop: hidden only because
+     * the shop is suspended, so it comes back when the shop is reinstated.
+     */
+    public record SellerView(Long id, String name, String slug, boolean open, boolean pausedWithShop) {
+    }
+
+    /**
+     * A seller's products at a glance, for their dashboard. lowStock: on sale with lowStockThreshold or fewer left
+     * (the store's LOW_STOCK_THRESHOLD), sold-out ones included.
+     */
+    public record SellerSummary(long products, long forSale, long hidden, long outOfStock, long lowStock,
+                                int lowStockThreshold, long unitsSold) {
+    }
+
+    /** A shop's current details, sent by seller-account-service. active: approved and not suspended. */
+    public record SellerUpdate(
+            @NotBlank @Size(max = 100) String ownerUsername,
+            @NotBlank @Size(max = 60) String name,
+            @NotBlank @Size(max = 70) @Pattern(regexp = "[a-z0-9]+(-[a-z0-9]+)*") String slug,
+            boolean active) {
     }
 
     public record BannerRequest(

@@ -13,8 +13,8 @@ public interface ProductVariantRepository extends JpaRepository<ProductVariant, 
 
     boolean existsByProductId(Long productId);
 
-    /** Colours/sizes of products on sale that are down to the threshold or below, with their product. */
-    @Query("select v from ProductVariant v join fetch v.product p where p.active = true and v.stock <= :threshold")
+    /** Colours/sizes of the store's own products on sale that are down to the threshold or below, with their product. */
+    @Query("select v from ProductVariant v join fetch v.product p where p.active = true and p.seller is null and v.stock <= :threshold")
     List<ProductVariant> findLow(@Param("threshold") int threshold);
 
     Optional<ProductVariant> findByIdAndProductId(Long id, Long productId);

@@ -75,7 +75,7 @@ class CatalogApiTest {
     @BeforeEach
     void clean() {
         for (String table : List.of("catalog_stock_alert", "catalog_low_stock_notice", "catalog_product_deletion", "catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
-                "catalog_product_variant", "catalog_product", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
+                "catalog_product_variant", "catalog_product", "catalog_seller", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
             jdbc.execute("delete from " + table);
         }
     }
@@ -134,6 +134,114 @@ class CatalogApiTest {
                 .andExpect(status().isUnauthorized());
         mvc.perform(post("/products").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    private void shop(long id, String owner, String name, String slug, boolean open) throws Exception {
+        mvc.perform(put("/internal/sellers/" + id).header("X-Internal-Api-Key", "internal-test-key")
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"ownerUsername":"%s","name":"%s","slug":"%s","active":%s}""".formatted(owner, name, slug, open)))
+                .andExpect(status().isNoContent());
+    }
+
+    private static String productJson(String name, long brand, long dept, long cat, String price, boolean active) {
+        return """
+                {"name":"%s","description":"Made by hand","brandId":%d,"departmentId":%d,"categoryId":%d,
+                 "price":%s,"stock":3,"images":["https://cdn.example.com/%s.jpg"],"active":%s}
+                """.formatted(name, brand, dept, cat, price, name.toLowerCase().replace(' ', '-'), active);
+    }
+
+    @Test
+    void marketplaceSellersManageOnlyTheirOwnProducts() throws Exception {
+        long women = taxonomy("departments", "Women", false);
+        long mugs = taxonomy("categories", "Mugs", false);
+        long acme = taxonomy("brands", "Acme", false);
+        long storeOwn = product("Store Mug", acme, women, mugs, "40.00", 5, true);
+        String jane = user;
+        String bob = token("bob", "USER");
+        String mugJson = productJson("Noir Mug", acme, women, mugs, "25.00", true);
+
+        // signed in, with a shop that is open
+        mvc.perform(get("/seller/products")).andExpect(status().isUnauthorized());
+        mvc.perform(put("/internal/sellers/7").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        as(jane, post("/seller/products").contentType(MediaType.APPLICATION_JSON).content(mugJson))
+                .andExpect(status().isForbidden());
+        shop(7, "jane", "Noir Coffee", "noir-coffee", false); // applied, not approved yet
+        as(jane, post("/seller/products").contentType(MediaType.APPLICATION_JSON).content(mugJson))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("Your shop isn't open, so its products can't be changed."));
+        as(jane, get("/seller/products")).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+
+        shop(7, "jane", "Noir Coffee", "noir-coffee", true);
+        shop(8, "bob", "Bob's Boots", "bob-s-boots", true);
+        as(jane, get("/seller/brands")).andExpect(jsonPath("$[0].name").value("Acme")).andExpect(jsonPath("$[0].count").doesNotExist());
+        String created = as(jane, post("/seller/products").contentType(MediaType.APPLICATION_JSON).content(mugJson))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.seller.name").value("Noir Coffee"))
+                .andExpect(jsonPath("$.seller.open").value(true))
+                .andReturn().getResponse().getContentAsString();
+        long mug = ((Number) JsonPath.read(created, "$.id")).longValue();
+        String draftBody = as(jane, post("/seller/products").contentType(MediaType.APPLICATION_JSON)
+                        .content(productJson("Draft Mug", acme, women, mugs, "9.00", false)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long draft = ((Number) JsonPath.read(draftBody, "$.id")).longValue();
+        as(bob, post("/seller/products").contentType(MediaType.APPLICATION_JSON)
+                .content(productJson("Hiking Boot", acme, women, mugs, "80.00", true))).andExpect(status().isCreated());
+
+        // shoppers see who sells it, and each shop's products
+        mvc.perform(get("/products/" + mug)).andExpect(jsonPath("$.seller.name").value("Noir Coffee"))
+                .andExpect(jsonPath("$.seller.slug").value("noir-coffee"));
+        mvc.perform(get("/products/" + storeOwn)).andExpect(jsonPath("$.seller").doesNotExist());
+        mvc.perform(get("/products").param("seller", "noir-coffee"))
+                .andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items[0].name").value("Noir Mug"));
+        mvc.perform(get("/products")).andExpect(jsonPath("$.total").value(3));
+        mvc.perform(get("/filters").param("seller", "noir-coffee")).andExpect(jsonPath("$.brands[0].count").value(1));
+
+        // a seller sees and changes only their own products
+        as(jane, get("/seller/products")).andExpect(jsonPath("$.total").value(2));
+        as(bob, get("/seller/products")).andExpect(jsonPath("$.total").value(1));
+        as(bob, get("/seller/products/" + mug)).andExpect(status().isNotFound());
+        as(bob, put("/seller/products/" + mug).contentType(MediaType.APPLICATION_JSON).content(mugJson))
+                .andExpect(status().isNotFound());
+        as(bob, delete("/seller/products/" + mug)).andExpect(status().isNotFound());
+        as(jane, put("/seller/products/" + storeOwn).contentType(MediaType.APPLICATION_JSON).content(mugJson))
+                .andExpect(status().isNotFound());
+        as(jane, put("/seller/products/" + mug).contentType(MediaType.APPLICATION_JSON)
+                        .content(productJson("Noir Mug", acme, women, mugs, "30.00", true)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.price").value(30.00));
+        as(jane, get("/seller/summary")).andExpect(jsonPath("$.products").value(2)).andExpect(jsonPath("$.forSale").value(1))
+                .andExpect(jsonPath("$.hidden").value(1)).andExpect(jsonPath("$.lowStock").value(0))
+                .andExpect(jsonPath("$.lowStockThreshold").value(2));
+        as(jane, get("/seller/products").param("maxStock", "3")).andExpect(jsonPath("$.total").value(2));
+        as(bob, get("/seller/summary")).andExpect(jsonPath("$.products").value(1));
+        as(token("carl", "USER"), get("/seller/summary")).andExpect(status().isForbidden()); // no shop
+        as(admin, get("/admin/products").param("seller", "store")).andExpect(jsonPath("$.total").value(1));
+        as(admin, get("/admin/products").param("seller", "shops")).andExpect(jsonPath("$.total").value(3));
+        as(admin, get("/admin/products").param("seller", "7")).andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].seller").value("Noir Coffee"));
+
+        // suspended: its products are hidden and stay so; the seller can look but not change
+        shop(7, "jane", "Noir Coffee", "noir-coffee", false);
+        mvc.perform(get("/products/" + mug)).andExpect(status().isNotFound());
+        mvc.perform(get("/products").param("seller", "noir-coffee")).andExpect(jsonPath("$.total").value(0));
+        as(jane, get("/seller/products")).andExpect(jsonPath("$.total").value(2));
+        as(jane, put("/seller/products/" + mug).contentType(MediaType.APPLICATION_JSON).content(mugJson))
+                .andExpect(status().isForbidden());
+        as(jane, delete("/seller/products/" + mug)).andExpect(status().isForbidden());
+        as(admin, get("/admin/products/" + mug)).andExpect(jsonPath("$.seller.open").value(false))
+                .andExpect(jsonPath("$.seller.pausedWithShop").value(true)).andExpect(jsonPath("$.active").value(false));
+        as(admin, put("/admin/products/" + mug).contentType(MediaType.APPLICATION_JSON).content(mugJson))
+                .andExpect(status().isConflict());
+        as(admin, put("/admin/products/" + mug).contentType(MediaType.APPLICATION_JSON)
+                .content(productJson("Noir Mug", acme, women, mugs, "28.00", false))).andExpect(status().isOk());
+
+        // reinstated (and renamed): what the shop had on sale is back; what its seller had hidden is not
+        shop(7, "jane", "Noir Coffee & Co", "noir-coffee", true);
+        mvc.perform(get("/products/" + mug)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.seller.name").value("Noir Coffee & Co")).andExpect(jsonPath("$.price").value(28.00));
+        mvc.perform(get("/products/" + draft)).andExpect(status().isNotFound());
+        as(jane, delete("/seller/products/" + mug)).andExpect(status().isNoContent());
+        mvc.perform(get("/products").param("seller", "noir-coffee")).andExpect(jsonPath("$.total").value(0));
     }
 
     @Test

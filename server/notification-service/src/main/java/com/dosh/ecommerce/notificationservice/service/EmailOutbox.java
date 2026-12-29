@@ -79,6 +79,12 @@ public class EmailOutbox {
                 templates.lowStock(r.threshold(), r.items(), r.alreadyLow()), reference, false, null));
     }
 
+    public EmailQueued queueSellerEmail(SellerEmailRequest r) {
+        EmailKind kind = EmailKind.valueOf("SELLER_" + r.event().name());
+        return queue(r.key(), () -> new EmailMessage(r.key(), kind, normalize(r.to()), templates.seller(r),
+                "shop-" + r.shopId(), false, null));
+    }
+
     public EmailQueued queuePasswordReset(PasswordResetEmailRequest r) {
         return queue(r.key(), () -> new EmailMessage(r.key(), EmailKind.PASSWORD_RESET, normalize(r.to()),
                 templates.passwordReset(r.firstName(), r.token(), r.expiresAt()), null, true, r.expiresAt()));

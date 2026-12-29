@@ -48,7 +48,10 @@ export default function StoreLayout() {
           <Typography variant="body2" sx={{ color: 'text.secondary' }}>
             © {new Date().getFullYear()} {STORE_NAME}.{paymentNote(config)}
           </Typography>
-          <Link component={RouterLink} to="/track-order" variant="body2">Track an order</Link>
+          <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
+            <Link component={RouterLink} to="/sell" variant="body2">Sell on {STORE_NAME}</Link>
+            <Link component={RouterLink} to="/track-order" variant="body2">Track an order</Link>
+          </Box>
         </Container>
       </Box>
       <RouteNotice />

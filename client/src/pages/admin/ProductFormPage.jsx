@@ -49,16 +49,41 @@ function TaxonomySelect({ control, name, label, options, serverError }) {
   );
 }
 
+/** The store's admins: any product. A marketplace seller's product says whose it is. */
 export default function ProductFormPage() {
   const { id } = useParams();
-  const editing = Boolean(id);
-  const navigate = useNavigate();
-  const { data: product, isLoading, error: loadError } = useGetAdminProductQuery(id, { skip: !editing });
+  const query = useGetAdminProductQuery(id, { skip: !id });
   const { data: departments = [] } = useGetTaxonomyQuery('departments');
   const { data: categories = [] } = useGetTaxonomyQuery('categories');
   const { data: brands = [] } = useGetTaxonomyQuery('brands');
-  const [save, { error: saveError, isLoading: saving }] = useSaveProductMutation();
-  const [remove, { isLoading: deleting, error: deleteError }] = useDeleteProductMutation();
+  const saving = useSaveProductMutation();
+  const deleting = useDeleteProductMutation();
+  const seller = query.data?.seller;
+  return (
+    <ProductForm id={id} query={query} choices={{ departments, categories, brands }} saving={saving} deleting={deleting}
+      base="/admin/products" backLabel="All products"
+      notice={seller && (
+        <Alert severity={seller.open ? 'info' : 'warning'} sx={{ mb: 3 }}
+          action={<Button color="inherit" component={RouterLink} to={`/admin/sellers/${seller.id}`}>See shop</Button>}>
+          {seller.open
+            ? `Sold by ${seller.name}, a marketplace shop. Its seller manages it too.`
+            : `${seller.name} is suspended, so this product stays hidden until the shop is reinstated.${seller.pausedWithShop ? ' It goes back on sale then.' : ''}`}
+        </Alert>
+      )}
+      choicesNote={<>Missing one? Add it in <Link component={RouterLink} to="/admin/catalog">Catalog setup</Link>.</>} />
+  );
+}
+
+/**
+ * The product form, for the store's admins and for marketplace sellers. query: the loaded product (when editing);
+ * saving and deleting: the mutation hooks' results; base: where the product pages live.
+ */
+export function ProductForm({ id, query, choices, saving: [save, { error: saveError, isLoading: saving }],
+  deleting: [remove, { isLoading: deleting, error: deleteError }], base, backTo = base, backLabel, notice, choicesNote, seller = false }) {
+  const editing = Boolean(id);
+  const navigate = useNavigate();
+  const { data: product, isLoading, error: loadError } = query;
+  const { departments, categories, brands } = choices;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [toast, showToast] = useToast();
 
@@ -91,13 +116,13 @@ export default function ProductFormPage() {
       reset(toForm(result.data)); // new rows now have ids, so the next save updates them instead of re-adding
       showToast('Product saved');
     } else {
-      navigate(`/admin/products/${result.data.id}`, { replace: true });
+      navigate(`${base}/${result.data.id}`, { replace: true });
     }
   };
 
   const onDelete = async () => {
     const result = await remove(Number(id));
-    if (!result.error) navigate('/admin/products', { replace: true });
+    if (!result.error) navigate(backTo, { replace: true });
   };
 
   if (editing && isLoading) return <Skeleton variant="rectangular" height={480} />;
@@ -105,12 +130,13 @@ export default function ProductFormPage() {
 
   return (
     <>
-      <Button component={RouterLink} to="/admin/products" sx={{ ml: -1, mb: 1 }}>All products</Button>
+      <Button component={RouterLink} to={backTo} sx={{ ml: -1, mb: 1 }}>{backLabel}</Button>
       <PageHeader
         title={editing ? product?.name : 'Add product'}
         description={editing && product ? `Created ${dateTime(product.createdAt)}. ${product.soldCount} sold.${waiting(product.waitingForStock)}` : 'Shoppers see it as soon as you save, unless you hide it.'}
         actions={editing && <Button color="error" onClick={() => setConfirmDelete(true)}>Delete</Button>}
       />
+      {notice}
       <Box component="form" noValidate onSubmit={handleSubmit(onSubmit)}
         sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 340px' }, gap: 3, alignItems: 'start' }}>
         <Box sx={{ display: 'grid', gap: 3 }}>
@@ -129,7 +155,7 @@ export default function ProductFormPage() {
           <Paper variant="outlined" sx={{ p: 3 }}>
             <Controller name="images" control={control} rules={{ validate: (v) => v.length > 0 || 'Add at least one image' }}
               render={({ field, fieldState }) => (
-                <ImageUploader value={field.value} onChange={field.onChange} error={fieldState.error?.message ?? server.images} />
+                <ImageUploader value={field.value} onChange={field.onChange} error={fieldState.error?.message ?? server.images} seller={seller} />
               )} />
           </Paper>
           <Paper variant="outlined" sx={{ p: 3 }}>
@@ -166,9 +192,7 @@ export default function ProductFormPage() {
             <TaxonomySelect control={control} name="departmentId" label="Department" options={departments} serverError={server.departmentId} />
             <TaxonomySelect control={control} name="categoryId" label="Category" options={categories} serverError={server.categoryId} />
             <TaxonomySelect control={control} name="brandId" label="Brand" options={brands} serverError={server.brandId} />
-            <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-              Missing one? Add it in <Link component={RouterLink} to="/admin/catalog">Catalog setup</Link>.
-            </Typography>
+            <Typography variant="body2" sx={{ color: 'text.secondary' }}>{choicesNote}</Typography>
           </Paper>
           {saveError && saveError.status !== 400 && <Alert severity="error">{errorMessage(saveError)}</Alert>}
           {saveError?.status === 400 && <Alert severity="error">Fix the highlighted fields, then save again.</Alert>}

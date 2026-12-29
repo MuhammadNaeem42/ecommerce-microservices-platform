@@ -35,11 +35,13 @@ public class AdminCatalogService {
     private final StockAlertRepository alerts;
 
     private final LowStockAlerts lowStock;
+    private final SellerRepository sellers;
 
     public AdminCatalogService(ProductRepository products, DepartmentRepository departments,
                                CategoryRepository categories, BrandRepository brands, BannerRepository banners,
                                ProductDeletions deletions, CatalogCache cache, StockAlertRepository alerts,
-                               LowStockAlerts lowStock) {
+                               LowStockAlerts lowStock, SellerRepository sellers) {
+        this.sellers = sellers;
         this.alerts = alerts;
         this.lowStock = lowStock;
         this.products = products;
@@ -101,10 +103,27 @@ public class AdminCatalogService {
 
     // ---- products ----
 
+    /** Departments, categories or brands to choose from (marketplace sellers' product form). */
     @Transactional(readOnly = true)
-    public PageResponse<AdminProductRow> listProducts(String q, Boolean active, Integer maxStock, int page, int size) {
+    public List<Ref> choices(Kind kind) {
+        return repository(kind).findAllByOrderByPositionAscNameAsc().stream()
+                .map(t -> new Ref(t.getId(), t.getName(), t.getSlug())).toList();
+    }
+
+    /** seller: null for every product, "store" for the store's own, "shops" for marketplace shops', or a shop's id. */
+    @Transactional(readOnly = true)
+    public PageResponse<AdminProductRow> listProducts(String q, Boolean active, Integer maxStock, String seller,
+                                                      int page, int size) {
         // includeInactive = true: the admin list shows hidden products too.
         Specification<Product> spec = ProductFilter.adminSearch(q).specification();
+        if ("store".equals(seller)) {
+            spec = spec.and((root, cq, cb) -> cb.isNull(root.get("seller")));
+        } else if ("shops".equals(seller)) {
+            spec = spec.and((root, cq, cb) -> cb.isNotNull(root.get("seller")));
+        } else if (seller != null && seller.matches("\\d{1,18}")) {
+            Long sellerId = Long.valueOf(seller);
+            spec = spec.and((root, cq, cb) -> cb.equal(root.get("seller").get("id"), sellerId));
+        }
         if (active != null) {
             spec = spec.and((root, cq, cb) -> cb.equal(root.get("active"), active));
         }
@@ -122,8 +141,15 @@ public class AdminCatalogService {
         return detail(products.findDetailedById(id).orElseThrow(this::productNotFound));
     }
 
+    /** A product of the store's own. */
     public AdminProductDetail createProduct(ProductRequest request) {
+        return createProduct(request, null);
+    }
+
+    /** seller: the open shop selling it (SellerCatalogService has locked and checked it), or null for the store. */
+    AdminProductDetail createProduct(ProductRequest request, Seller seller) {
         Product product = new Product();
+        product.setSeller(seller);
         apply(product, request);
         products.saveAndFlush(product);
         cache.invalidate();
@@ -134,6 +160,16 @@ public class AdminCatalogService {
         // lock first (see ProductRepository.lockRow), so the stock read below is current and no sale lands meanwhile
         products.lockRow(id).orElseThrow(this::productNotFound);
         Product product = products.findDetailedById(id).orElseThrow(this::productNotFound);
+        Seller seller = product.getSeller();
+        if (seller != null && request.active() && sellers.lockIfOpen(seller.getId()).isEmpty()) {
+            throw new ApiException(HttpStatus.CONFLICT, "\"" + seller.getName()
+                    + "\" is closed, so its products stay hidden until the shop is reinstated.");
+        }
+        return update(product, request);
+    }
+
+    /** product: locked (ProductRepository.lockRow) and checked by the caller. */
+    AdminProductDetail update(Product product, ProductRequest request) {
         apply(product, request);
         products.flush(); // new colours and sizes get their ids, which the form needs for the next save
         cache.invalidate();
@@ -368,16 +404,18 @@ public class AdminCatalogService {
     static AdminProductRow row(Product p) {
         return new AdminProductRow(p.getId(), p.getName(), p.getBrand().getName(), p.getDepartment().getName(),
                 p.getCategory().getName(), p.getPrice(), p.getStock(), p.getSoldCount(), p.isActive(),
-                p.primaryImage(), p.getUpdatedAt());
+                p.primaryImage(), p.getUpdatedAt(), p.getSeller() == null ? null : p.getSeller().getName());
     }
 
-    private AdminProductDetail detail(Product p) {
+    AdminProductDetail detail(Product p) {
         return new AdminProductDetail(p.getId(), p.getName(), p.getDescription(), p.getBrand().getId(),
                 p.getDepartment().getId(), p.getCategory().getId(), p.getPrice(), p.getStock(), p.getSoldCount(),
                 p.isActive(), List.copyOf(p.getImages()), p.getCreatedAt(), p.getUpdatedAt(),
                 p.getVariants().stream().map(v -> new AdminVariantView(v.getId(), v.getColor(), v.getSize(),
                         v.getStock(), v.getSoldCount())).toList(),
-                p.getId() == null ? 0 : alerts.countByProductIdAndNotifiedAtIsNull(p.getId()));
+                p.getId() == null ? 0 : alerts.countByProductIdAndNotifiedAtIsNull(p.getId()),
+                p.getSeller() == null ? null : new SellerView(p.getSeller().getId(), p.getSeller().getName(),
+                        p.getSeller().getSlug(), p.getSeller().isActive(), p.isPausedWithShop()));
     }
 
     private static String blankToNull(String s) {

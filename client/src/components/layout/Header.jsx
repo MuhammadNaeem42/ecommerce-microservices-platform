@@ -24,6 +24,7 @@ import PersonOutlined from '@mui/icons-material/PersonOutlined';
 import ShoppingBagOutlined from '@mui/icons-material/ShoppingBagOutlined';
 import { useGetNavigationQuery } from '../../api/catalogApi';
 import { api } from '../../api/api';
+import { useGetMyShopQuery } from '../../api/sellerApi';
 import { selectIsAdmin, selectUser, signedOut } from '../../app/authSlice';
 import { selectBagCount } from '../../app/bagSlice';
 import { STORE_NAME } from '../../config';
@@ -106,6 +107,18 @@ function MenuLink({ to, children, strong }) {
   );
 }
 
+/** "Seller panel" for people with a shop, otherwise the way to open one. Asks only once the menu is open. */
+function SellerMenuItem({ onClick }) {
+  const { data: shop } = useGetMyShopQuery();
+  const panel = shop?.status === 'APPROVED' || shop?.status === 'SUSPENDED';
+  const applied = shop?.status === 'PENDING' || shop?.status === 'REJECTED';
+  return (
+    <MenuItem component={RouterLink} to={panel ? '/seller' : '/sell'} onClick={onClick}>
+      {panel ? 'Seller panel' : applied ? 'Your shop application' : `Sell on ${STORE_NAME}`}
+    </MenuItem>
+  );
+}
+
 function AccountMenu() {
   const user = useSelector(selectUser);
   const isAdmin = useSelector(selectIsAdmin);
@@ -136,6 +149,7 @@ function AccountMenu() {
         <MenuItem component={RouterLink} to="/account" onClick={() => setAnchor(null)}>My account</MenuItem>
         <MenuItem component={RouterLink} to="/orders" onClick={() => setAnchor(null)}>My orders</MenuItem>
         <MenuItem component={RouterLink} to="/saved" onClick={() => setAnchor(null)}>Saved items</MenuItem>
+        <SellerMenuItem onClick={() => setAnchor(null)} />
         {isAdmin && <MenuItem component={RouterLink} to="/admin" onClick={() => setAnchor(null)}>Admin panel</MenuItem>}
         <Divider />
         <MenuItem onClick={signOut}>Sign out</MenuItem>

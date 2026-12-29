@@ -38,6 +38,17 @@ public class Product {
     @JoinColumn(name = "category_id")
     private Category category;
 
+    /** The marketplace shop selling it; null for the store's own products. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "seller_id")
+    private Seller seller;
+
+    /**
+     * True while it is hidden only because its shop is suspended: it comes back when the shop is reinstated.
+     * Null otherwise.
+     */
+    private Boolean pausedWithShop;
+
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal price;
 
@@ -106,6 +117,9 @@ public class Product {
     public void setDepartment(Department department) { this.department = department; }
     public Category getCategory() { return category; }
     public void setCategory(Category category) { this.category = category; }
+    public Seller getSeller() { return seller; }
+    public void setSeller(Seller seller) { this.seller = seller; }
+    public boolean isPausedWithShop() { return Boolean.TRUE.equals(pausedWithShop); }
     public BigDecimal getPrice() { return price; }
     public void setPrice(BigDecimal price) { this.price = price; }
     public int getStock() { return stock; }

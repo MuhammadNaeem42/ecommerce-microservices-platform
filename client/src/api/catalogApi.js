@@ -78,11 +78,13 @@ export const catalogApi = api.injectEndpoints({
       query: (id) => ({ url: `catalog/admin/banners/${id}`, method: 'DELETE' }),
       invalidatesTags: ['Banners', 'Catalog'],
     }),
+    /** file, or { file, seller: true } for a marketplace seller's product images. */
     uploadImage: build.mutation({
-      query: (file) => {
+      query: (arg) => {
+        const file = arg instanceof Blob ? arg : arg.file;
         const body = new FormData();
         body.append('file', file);
-        return { url: 'catalog/admin/uploads', method: 'POST', body };
+        return { url: arg.seller ? 'catalog/seller/uploads' : 'catalog/admin/uploads', method: 'POST', body };
       },
     }),
   }),

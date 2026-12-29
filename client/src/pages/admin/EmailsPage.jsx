@@ -39,6 +39,11 @@ const KIND = {
   RETURN_REFUNDED: 'Return refunded',
   BACK_IN_STOCK: 'Back in stock',
   LOW_STOCK: 'Low stock (staff)',
+  SELLER_APPLIED: 'Seller applied (staff)',
+  SELLER_APPROVED: 'Shop approved',
+  SELLER_REJECTED: 'Shop rejected',
+  SELLER_SUSPENDED: 'Shop suspended',
+  SELLER_REINSTATED: 'Shop reinstated',
 };
 const STATUS = {
   PENDING: { label: 'Waiting', color: 'default' },
@@ -47,12 +52,14 @@ const STATUS = {
   EXPIRED: { label: 'Expired', color: 'warning' },
 };
 
-/** "order-12" links to the order (return emails point at their order too), "product-5" to the product. */
+/** "order-12" links to the order (return emails point at their order too), "product-5" to the product, "shop-3" to the shop. */
 function Reference({ value }) {
   const order = /^order-(\d+)$/.exec(value ?? '');
   if (order) return <Link component={RouterLink} to={`/admin/orders/${order[1]}`}>Order #{order[1]}</Link>;
   const product = /^product-(\d+)$/.exec(value ?? '');
   if (product) return <Link component={RouterLink} to={`/admin/products/${product[1]}`}>Product #{product[1]}</Link>;
+  const shop = /^shop-(\d+)$/.exec(value ?? '');
+  if (shop) return <Link component={RouterLink} to={`/admin/sellers/${shop[1]}`}>Shop #{shop[1]}</Link>;
   return null;
 }
 

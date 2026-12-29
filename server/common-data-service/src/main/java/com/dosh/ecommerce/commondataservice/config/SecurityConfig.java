@@ -34,6 +34,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         .requestMatchers("/internal/**").hasRole("INTERNAL")
+                        // marketplace sellers: their own products only (SellerCatalogService checks the shop)
+                        .requestMatchers("/seller/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/stock-alerts").permitAll()
                         .requestMatchers("/error").permitAll()
