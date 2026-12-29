@@ -275,6 +275,83 @@ class NotificationApiTest {
         assertThat(emails.count()).isEqualTo(5);
     }
 
+    private static final String KETTLE = "{\"name\":\"Pour-over <kettle>\",\"brand\":\"Noir\",\"quantity\":1,"
+            + "\"unitPrice\":30.00,\"lineTotal\":30.00,\"soldBy\":\"Noir Coffee\"}";
+
+    private static String packageEmail(String event, String pkg) {
+        return orderEmail("order-12:" + event + ":2", event, ",\"pkg\":" + pkg)
+                .replace("\"quantity\":2,\"unitPrice\":20.00,\"lineTotal\":40.00}]",
+                        "\"quantity\":2,\"unitPrice\":20.00,\"lineTotal\":40.00}," + KETTLE + "]");
+    }
+
+    private static String sellerOrderEmail(String event, String note) {
+        return """
+                {"key":"suborder-55:%s","to":"Shop@Example.com","event":"%s","shopName":"Noir Coffee","orderId":12,
+                 "subOrderId":55,"reference":"12-2","items":[%s],"itemsTotal":30.00,"currency":"usd",
+                 "paymentMethod":"CASH_ON_DELIVERY","cashToCollect":27.40,"deliveryType":"Standard delivery",
+                 "city":"Austin","note":%s}
+                """.formatted(event, event, KETTLE, note == null ? "null" : "\"" + note + "\"");
+    }
+
+    @Test
+    void customersHearOfEachShopsPackageAndShopsOfTheirOrders() throws Exception {
+        // the confirmation says which shop sends what
+        internal("/internal/emails/order", packageEmail("PLACED", "null").replace("order-12:PLACED:2", "order-12:PLACED"))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("order-12:PLACED").orElseThrow().getTextBody())
+                .contains("1 × Pour-over <kettle>  $30.00  sold by Noir Coffee")
+                .doesNotContain("Linen dress (Black, M)  $40.00  sold by");
+
+        internal("/internal/emails/order", packageEmail("PACKAGE_SHIPPED", "null")).andExpect(status().isBadRequest());
+        internal("/internal/emails/order", packageEmail("PACKAGE_SHIPPED", """
+                {"number":2,"count":2,"seller":"Noir Coffee","items":[%s],"carrier":"TCS","trackingNumber":"TCS-1","cashDue":27.40}
+                """.formatted(KETTLE))).andExpect(status().isAccepted());
+        EmailMessage shipped = emails.findByDedupeKey("order-12:PACKAGE_SHIPPED:2").orElseThrow();
+        assertThat(shipped.getKind()).isEqualTo(EmailKind.ORDER_PACKAGE_SHIPPED);
+        assertThat(shipped.getSubject()).isEqualTo("Part of your order #12 is on its way");
+        assertThat(shipped.getTextBody())
+                .contains("Package 2 of 2, from Noir Coffee, has been sent.", "Tracking number: TCS TCS-1",
+                        "Please have $27.40 ready in cash for this package's courier.", "Order #12, package 2 of 2",
+                        "1 × Pour-over <kettle>  $30.00")
+                .doesNotContain("Linen dress", "Total:");
+        assertThat(shipped.getHtmlBody()).contains("Pour-over &lt;kettle&gt;").doesNotContain("Pour-over <kettle>");
+
+        internal("/internal/emails/order", packageEmail("PACKAGE_REJECTED", """
+                {"number":2,"count":2,"seller":"Noir Coffee","items":[%s],"rejectReason":"Sold out","refunded":27.40}
+                """.formatted(KETTLE)).replace("\"total\":42.50", "\"total\":15.10")).andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("order-12:PACKAGE_REJECTED:2").orElseThrow().getTextBody())
+                .contains("Noir Coffee can't send package 2 of 2 of your order.", "Reason: Sold out",
+                        "You won't pay for these items. Your order's total is now $15.10.",
+                        "The rest of your order is still on its way.");
+
+        // the shop hears of its own part, with a link to its panel; its email is not shown its customer's address
+        internal("/internal/emails/seller-order", sellerOrderEmail("NEW_ORDER", null)).andExpect(status().isAccepted());
+        internal("/internal/emails/seller-order", sellerOrderEmail("NEW_ORDER", null))
+                .andExpect(jsonPath("$.duplicate").value(true));
+        EmailMessage order = emails.findByDedupeKey("suborder-55:NEW_ORDER").orElseThrow();
+        assertThat(order.getRecipient()).isEqualTo("shop@example.com");
+        assertThat(order.getKind()).isEqualTo(EmailKind.SELLER_NEW_ORDER);
+        assertThat(order.getReference()).isEqualTo("order-12");
+        assertThat(order.getSubject()).isEqualTo("New order #12-2 for Noir Coffee");
+        assertThat(order.getTextBody())
+                .contains("Hi Noir Coffee,", "1 item for $30.00", "It goes to Austin, Standard delivery.",
+                        "your courier collects $27.40 from the customer", "so the customer knows straight away.",
+                        "1 × Pour-over <kettle>",
+                        "Open the order: https://shop.example.test/seller/orders/55")
+                .doesNotContain("1 Main St", "Jane");
+
+        internal("/internal/emails/seller-order", sellerOrderEmail("CANCELLED", "Customer changed their mind"))
+                .andExpect(status().isAccepted());
+        EmailMessage cancelled = emails.findByDedupeKey("suborder-55:CANCELLED").orElseThrow();
+        assertThat(cancelled.getSubject()).isEqualTo("Order #12-2 was cancelled");
+        assertThat(cancelled.getTextBody())
+                .contains("Please don't send order #12-2: it was cancelled.", "Reason: Customer changed their mind",
+                        "Its items are back in your shop's stock.");
+
+        internal("/internal/emails/seller-order", sellerOrderEmail("NEW_ORDER", null).replace("\"items\":[" + KETTLE + "]", "\"items\":[]"))
+                .andExpect(status().isBadRequest());
+    }
+
     @Test
     void failedSendsAreRetriedLaterAndCanBeResentByAnAdmin() throws Exception {
         internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", "")).andExpect(status().isAccepted());

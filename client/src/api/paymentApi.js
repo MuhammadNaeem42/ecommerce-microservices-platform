@@ -25,6 +25,15 @@ export const paymentApi = api.injectEndpoints({
       query: ({ id, body }) => ({ url: `payment/admin/orders/${id}/fulfillment`, method: 'PATCH', body }),
       invalidatesTags: ['AdminOrders'],
     }),
+    /** One package of a marketplace order: any step, with its courier and tracking number. */
+    updatePackage: build.mutation({
+      query: ({ id, packageId, body }) => ({ url: `payment/admin/orders/${id}/packages/${packageId}`, method: 'PATCH', body }),
+      invalidatesTags: ['AdminOrders', 'Orders', 'SellerOrders'],
+    }),
+    rejectPackage: build.mutation({
+      query: ({ id, packageId, reason }) => ({ url: `payment/admin/orders/${id}/packages/${packageId}/reject`, method: 'POST', body: { reason } }),
+      invalidatesTags: ['AdminOrders', 'Orders', 'SellerOrders', 'AdminProducts', 'Catalog'],
+    }),
     refundOrder: build.mutation({
       query: ({ id, body }) => ({ url: `payment/admin/orders/${id}/refunds`, method: 'POST', body }),
       invalidatesTags: ['AdminOrders'],
@@ -71,6 +80,7 @@ export const {
   useGetPaymentConfigQuery, useCreatePaymentIntentMutation, usePlaceCashOrderMutation, useConfirmPaymentMutation,
   useGetMyOrdersQuery, useGetMyOrderQuery, useCancelMyOrderMutation, useTrackOrderMutation,
   useGetAdminOrdersQuery, useGetAdminOrderQuery, useUpdateFulfillmentMutation, useRefundOrderMutation,
+  useUpdatePackageMutation, useRejectPackageMutation,
   useCancelOrderMutation, useRecordCashReceivedMutation, useGetSalesStatsQuery,
   useGetOrderReturnsQuery, useRequestReturnMutation, useWithdrawReturnMutation,
   useGetAdminReturnsQuery, useGetAdminReturnCountsQuery, useGetAdminReturnQuery,

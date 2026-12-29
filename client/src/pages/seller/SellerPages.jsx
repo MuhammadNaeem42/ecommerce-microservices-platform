@@ -25,10 +25,12 @@ import ContentCopy from '@mui/icons-material/ContentCopy';
 import SearchIcon from '@mui/icons-material/Search';
 import { errorMessage } from '../../api/api';
 import {
-  SHOP_STATUS, useGetSellerProductsQuery, withReason, useGetSellerSummaryQuery, useUpdateMyShopMutation,
+  SHOP_STATUS, useGetSellerOrdersQuery, useGetSellerProductsQuery, useGetSellerSalesQuery, withReason,
+  useGetSellerSummaryQuery, useUpdateMyShopMutation,
 } from '../../api/sellerApi';
 import EmptyState from '../../components/EmptyState';
 import ProductImage from '../../components/ProductImage';
+import { PackageChip } from '../../components/StatusChip';
 import { STORE_NAME } from '../../config';
 import { palette } from '../../theme';
 import { money, shortDate } from '../../utils/format';
@@ -64,6 +66,10 @@ export function SellerHomePage() {
   const { data: summary, error } = useGetSellerSummaryQuery(undefined, { pollingInterval: 60000 });
   const threshold = summary?.lowStockThreshold;
   const { data: low } = useGetSellerProductsQuery({ active: true, maxStock: threshold, size: 8 }, { skip: !summary?.lowStock });
+  const { data: sales } = useGetSellerSalesQuery({ days: 30 }, { pollingInterval: 60000 });
+  const counts = sales?.counts;
+  const waiting = counts ? counts.newOrders + counts.accepted + counts.packed : 0;
+  const { data: todo } = useGetSellerOrdersQuery({ show: 'OPEN', size: 5 }, { skip: !waiting });
   const status = SHOP_STATUS[shop.status];
 
   return (
@@ -77,6 +83,37 @@ export function SellerHomePage() {
       <PausedNotice shop={shop} />
       {/* just approved: the catalog hears of the shop within seconds */}
       {error && <Alert severity={error.status === 403 ? 'info' : 'error'} sx={{ mb: 3 }}>{errorMessage(error)}</Alert>}
+
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2, mb: 2 }}>
+        <StatTile label="New orders" value={counts?.newOrders} note="Waiting for you to accept" component={RouterLink} to="/seller/orders" />
+        <StatTile label="To send" value={counts ? counts.accepted + counts.packed : undefined} note="Accepted or packed" component={RouterLink} to="/seller/orders" />
+        <StatTile label="Sales, last 30 days" value={counts ? money(sales.sales, sales.currency) : undefined}
+          note={counts ? `${sales.orders} ${sales.orders === 1 ? 'order' : 'orders'}, ${sales.units} ${sales.units === 1 ? 'item' : 'items'}` : undefined} />
+        <StatTile label="Customers" value={sales?.customers} note="Everyone who has bought from you" component={RouterLink} to="/seller/customers" />
+      </Box>
+
+      {waiting > 0 && (
+        <Paper variant="outlined" sx={{ p: 3, mb: 3 }} component="section" aria-labelledby="todo-heading">
+          <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 2, mb: 1 }}>
+            <Typography id="todo-heading" variant="h4" component="h2">Orders to send</Typography>
+            {waiting > 5 && <Link component={RouterLink} to="/seller/orders">See all {waiting}</Link>}
+          </Box>
+          <Table size="small">
+            <TableBody>
+              {todo?.items.map((o) => (
+                <TableRow key={o.id}>
+                  <TableCell sx={{ pl: 0 }}>
+                    <Link component={RouterLink} to={`/seller/orders/${o.id}`} sx={{ fontWeight: 600 }}>#{o.reference}</Link>
+                    <Typography variant="body2" component="span" sx={{ color: 'text.secondary' }}> for {o.customer}, {o.city}</Typography>
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{shortDate(o.placedAt)}</TableCell>
+                  <TableCell align="right" sx={{ pr: 0 }}><PackageChip status={o.status} /></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Paper>
+      )}
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2, mb: 3 }}>
         <StatTile label="For sale" value={summary?.forSale} note="Shoppers can buy these" component={RouterLink} to="/seller/products?status=active" />

@@ -3,6 +3,8 @@ package com.dosh.ecommerce.paymentservice.service;
 import com.dosh.ecommerce.paymentservice.client.NotificationClient.*;
 import com.dosh.ecommerce.paymentservice.entity.CustomerOrder;
 import com.dosh.ecommerce.paymentservice.entity.FulfillmentStatus;
+import com.dosh.ecommerce.paymentservice.entity.OrderItem;
+import com.dosh.ecommerce.paymentservice.entity.SubOrder;
 import com.dosh.ecommerce.paymentservice.entity.PaymentStatus;
 
 import java.time.Duration;
@@ -20,7 +22,7 @@ final class OrderEmails {
     static final String DELIVERED = "DELIVERED";
 
     /** Orders the customer really placed: cash orders, and card orders that were paid (even if refunded since). */
-    private static final Set<PaymentStatus> PLACED_STATUSES = EnumSet.of(PaymentStatus.CASH_DUE, PaymentStatus.PAID,
+    static final Set<PaymentStatus> PLACED_STATUSES = EnumSet.of(PaymentStatus.CASH_DUE, PaymentStatus.PAID,
             PaymentStatus.PARTIALLY_REFUNDED, PaymentStatus.REFUNDED);
 
     private OrderEmails() {
@@ -38,8 +40,9 @@ final class OrderEmails {
             return List.of(CANCELLED);
         }
         List<String> wanted = new ArrayList<>(List.of(PLACED));
-        // a shipping email only while it is on its way: an order delivered straight away needs none
-        if (order.getFulfillmentStatus() == FulfillmentStatus.SHIPPED || alreadySent.contains(SHIPPED)) {
+        // a shipping email only while it is on its way: an order delivered straight away needs none. An order sent in
+        // several packages gets one per package instead (PackageEmails).
+        if (!order.isSplit() && (order.getFulfillmentStatus() == FulfillmentStatus.SHIPPED || alreadySent.contains(SHIPPED))) {
             wanted.add(SHIPPED);
         }
         if (order.wantsDeliveredEmail()
@@ -65,16 +68,20 @@ final class OrderEmails {
         Instant returnBy = DELIVERED.equals(event) && o.getUsername() != null && o.getDeliveredAt() != null
                 && returnWindowDays > 0 && o.getPaymentStatus().isPaid() && o.refundableCents() > 0
                 ? o.getDeliveredAt().plus(Duration.ofDays(returnWindowDays)) : null;
-        List<Item> items = o.getItems().stream()
-                .map(i -> new Item(i.getProductName(), i.getBrand(), i.getVariantLabel(), i.getQuantity(),
-                        fromCents(i.getUnitPriceCents()), fromCents(i.getLineTotalCents())))
-                .toList();
+        List<Item> items = o.getItems().stream().map(i -> item(o, i)).toList();
         OrderDetails details = new OrderDetails(o.getId(), o.getFirstName(), o.getLastName(), o.getUsername() != null,
                 o.getPaymentMethod().name(), items, fromCents(o.getSubtotalCents()), o.getDiscountCode(),
                 fromCents(o.getDiscountCents()), o.getDeliveryType(), fromCents(o.getDeliveryChargeCents()),
                 fromCents(o.getPaymentFeeCents()), fromCents(o.getTotalCents()), fromCents(o.getRefundedCents()),
                 o.getCurrency(), new Address(o.getAddressLine1(), o.getAddressLine2(), o.getCity(), o.getStateCode(),
-                o.getZipCode()), o.getCarrier(), o.getTrackingNumber(), o.getCancelReason(), returnBy);
+                o.getZipCode()), o.getCarrier(), o.getTrackingNumber(), o.getCancelReason(), returnBy, null);
         return new OrderEmail(o.stockReference() + ":" + event, o.getCustomerEmail(), event, details);
+    }
+
+    /** soldBy: the shop sending it, so the confirmation shows who sends what. */
+    static Item item(CustomerOrder o, OrderItem i) {
+        return new Item(i.getProductName(), i.getBrand(), i.getVariantLabel(), i.getQuantity(),
+                fromCents(i.getUnitPriceCents()), fromCents(i.getLineTotalCents()),
+                o.packageOf(i).map(SubOrder::getSellerName).orElse(null));
     }
 }

@@ -44,6 +44,10 @@ const KIND = {
   SELLER_REJECTED: 'Shop rejected',
   SELLER_SUSPENDED: 'Shop suspended',
   SELLER_REINSTATED: 'Shop reinstated',
+  ORDER_PACKAGE_SHIPPED: 'Package shipped',
+  ORDER_PACKAGE_REJECTED: 'Package rejected',
+  SELLER_NEW_ORDER: 'New order (seller)',
+  SELLER_ORDER_CANCELLED: 'Order cancelled (seller)',
 };
 const STATUS = {
   PENDING: { label: 'Waiting', color: 'default' },

@@ -110,7 +110,8 @@ public class CatalogQueryService {
         return products.findByIdIn(ids).stream()
                 .map(p -> new ProductSummary(p.getId(), p.getName(), p.getPrice(), p.primaryImage(),
                         p.getBrand().getName(), p.getStock(), p.isActive(), p.getRatingAverage(), p.getRatingCount(),
-                        variants(p)))
+                        variants(p), p.getSeller() == null ? null
+                        : new Ref(p.getSeller().getId(), p.getSeller().getName(), p.getSeller().getSlug())))
                 .toList();
     }
 

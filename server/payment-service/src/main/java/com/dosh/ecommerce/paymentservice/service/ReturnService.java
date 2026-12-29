@@ -321,6 +321,7 @@ public class ReturnService {
         existing.stream().filter(r -> r.getStatus().holdsItems())
                 .forEach(r -> r.getLines().forEach(l -> taken.merge(l.getOrderItemId(), l.getQuantity(), Integer::sum)));
         return order.getItems().stream()
+                .filter(i -> order.packageOf(i).map(SubOrder::isLive).orElse(true)) // rejected packages were never sent
                 .map(i -> new ReturnableItem(i.getId(), i.getProductName(), i.getBrand(), i.getImageUrl(), i.getVariantLabel(),
                         fromCents(i.getUnitPriceCents()), i.getQuantity(), Math.max(0, i.getQuantity() - taken.getOrDefault(i.getId(), 0))))
                 .toList();

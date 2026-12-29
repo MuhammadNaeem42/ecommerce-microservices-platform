@@ -23,6 +23,12 @@ public class InternalEmailController {
         return outbox.queueOrderEmail(request);
     }
 
+    @PostMapping("/seller-order")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public EmailQueued sellerOrder(@Valid @RequestBody SellerOrderEmailRequest request) {
+        return outbox.queueSellerOrderEmail(request);
+    }
+
     @PostMapping("/return")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public EmailQueued returnDecision(@Valid @RequestBody ReturnEmailRequest request) {

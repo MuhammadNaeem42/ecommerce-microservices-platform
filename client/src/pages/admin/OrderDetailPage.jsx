@@ -10,6 +10,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import InputAdornment from '@mui/material/InputAdornment';
+import Link from '@mui/material/Link';
 import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Skeleton from '@mui/material/Skeleton';
@@ -22,50 +23,148 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import {
   useCancelOrderMutation, useGetAdminOrderQuery, useRecordCashReceivedMutation, useRefundOrderMutation,
-  useUpdateFulfillmentMutation,
+  useRejectPackageMutation, useUpdatePackageMutation,
 } from '../../api/paymentApi';
 import { errorMessage, fieldErrors } from '../../api/api';
+import { senderName } from '../../utils/packages';
 import OrderSummary from '../../components/OrderSummary';
-import { dateTime, fulfillmentStatus, money } from '../../utils/format';
+import { PackageChip } from '../../components/StatusChip';
+import { dateTime, money, PACKAGE_STEPS, packageStatus } from '../../utils/format';
 import { ConfirmDialog, PageHeader } from './common';
 import { OrderReturnsPanel } from './ReturnsPage';
 import { useToast } from './helpers';
 
-const SHIPPABLE = ['UNFULFILLED', 'PROCESSING', 'SHIPPED', 'DELIVERED'];
-
-function FulfillmentForm({ order, onDone }) {
-  const [update, { error, isLoading }] = useUpdateFulfillmentMutation();
-  const { control, handleSubmit, reset, formState: { isDirty } } = useForm({
-    defaultValues: { status: order.fulfillmentStatus, carrier: order.carrier ?? '', trackingNumber: order.trackingNumber ?? '' },
-  });
+/** One package's step, courier and tracking number. The admins can put it at any step, back as well as forward. */
+function PackageForm({ order, pkg, onDone }) {
+  const [update, { error, isLoading }] = useUpdatePackageMutation();
+  const defaults = { status: pkg.status, carrier: pkg.carrier ?? '', trackingNumber: pkg.trackingNumber ?? '' };
+  const { control, handleSubmit, reset, formState: { isDirty } } = useForm({ defaultValues: defaults });
   useEffect(() => {
-    reset({ status: order.fulfillmentStatus, carrier: order.carrier ?? '', trackingNumber: order.trackingNumber ?? '' });
-  }, [order, reset]);
+    reset({ status: pkg.status, carrier: pkg.carrier ?? '', trackingNumber: pkg.trackingNumber ?? '' });
+  }, [pkg, reset]);
   const status = useWatch({ control, name: 'status' });
   const server = fieldErrors(error);
   const onSubmit = async (body) => {
-    const result = await update({ id: order.orderId, body });
-    if (!result.error) onDone(`Order marked ${fulfillmentStatus(body.status).label.toLowerCase()}`);
+    const result = await update({ id: order.orderId, packageId: pkg.id, body });
+    if (!result.error) onDone(`Package ${pkg.number} marked ${packageStatus(body.status).label.toLowerCase()}`);
   };
   return (
     <Box component="form" noValidate onSubmit={handleSubmit(onSubmit)} sx={{ display: 'grid', gap: 2 }}>
       <Controller name="status" control={control}
         render={({ field }) => (
-          <TextField {...field} select label="Status">
-            {SHIPPABLE.map((s) => <MenuItem key={s} value={s}>{fulfillmentStatus(s).label}</MenuItem>)}
+          <TextField {...field} select label="Step" size="small">
+            {PACKAGE_STEPS.map((s) => <MenuItem key={s} value={s}>{packageStatus(s).label}</MenuItem>)}
           </TextField>
         )} />
       {(status === 'SHIPPED' || status === 'DELIVERED') && (
         <>
           <Controller name="carrier" control={control} rules={{ maxLength: { value: 100, message: 'At most 100 characters' } }}
-            render={({ field, fieldState }) => <TextField {...field} label="Carrier" placeholder="UPS" error={Boolean(fieldState.error || server.carrier)} helperText={fieldState.error?.message ?? server.carrier} />} />
+            render={({ field, fieldState }) => <TextField {...field} size="small" label="Courier" placeholder="UPS" error={Boolean(fieldState.error || server.carrier)} helperText={fieldState.error?.message ?? server.carrier} />} />
           <Controller name="trackingNumber" control={control} rules={{ maxLength: { value: 100, message: 'At most 100 characters' } }}
-            render={({ field, fieldState }) => <TextField {...field} label="Tracking number" error={Boolean(fieldState.error || server.trackingNumber)} helperText={fieldState.error?.message ?? server.trackingNumber ?? 'The customer sees it in My orders.'} />} />
+            render={({ field, fieldState }) => <TextField {...field} size="small" label="Tracking number" error={Boolean(fieldState.error || server.trackingNumber)} helperText={fieldState.error?.message ?? server.trackingNumber ?? 'The customer sees it with the order.'} />} />
         </>
       )}
       {error && <Alert severity="error">{errorMessage(error)}</Alert>}
-      <Button type="submit" variant="contained" disabled={!isDirty || isLoading}>{isLoading ? 'Saving…' : 'Update fulfilment'}</Button>
+      <Button type="submit" variant="outlined" disabled={!isDirty || isLoading}>{isLoading ? 'Saving…' : 'Save'}</Button>
     </Box>
+  );
+}
+
+function RejectPackageDialog({ order, pkg, onClose, onDone }) {
+  const [reject, { error, isLoading }] = useRejectPackageMutation();
+  const [reason, setReason] = useState('');
+  const [touched, setTouched] = useState(false);
+  const last = order.packages.filter((p) => !['REJECTED', 'CANCELLED'].includes(p.status)).length === 1;
+  const cash = order.paymentStatus === 'CASH_DUE';
+  const share = Number(pkg.subtotal) - Number(pkg.discount);
+  const invalid = reason.trim().length < 3;
+  const submit = async () => {
+    setTouched(true);
+    if (invalid) return;
+    const result = await reject({ id: order.orderId, packageId: pkg.id, reason: reason.trim() });
+    if (!result.error) onDone(last ? 'Order cancelled' : `Package ${pkg.number} rejected`);
+  };
+  return (
+    <Dialog open onClose={isLoading ? undefined : onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Reject package {pkg.number} from {senderName(pkg)}?</DialogTitle>
+      <DialogContent sx={{ display: 'grid', gap: 2 }}>
+        <DialogContentText>
+          {last
+            ? 'It is the last package left, so the whole order is cancelled: everything paid is refunded and the items go back in stock.'
+            : `Its items go back in stock and ${cash ? `${money(share, order.currency)} comes off what the customer pays` : `${money(share, order.currency)} is refunded to the customer's card`}. The rest of the order goes ahead.`}
+          {pkg.seller && ' The seller is emailed too.'}
+        </DialogContentText>
+        <TextField label="Reason shown to the customer" value={reason} onChange={(e) => setReason(e.target.value)} onBlur={() => setTouched(true)}
+          multiline minRows={2} required slotProps={{ htmlInput: { maxLength: 500 } }}
+          error={touched && invalid} helperText={touched && invalid ? 'Tell the customer why it can\'t be sent.' : ' '} />
+        {error && <Alert severity="error">{errorMessage(error)}</Alert>}
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button onClick={onClose} disabled={isLoading}>Keep it</Button>
+        <Button variant="contained" color="error" onClick={submit} disabled={isLoading}>{isLoading ? 'Rejecting…' : 'Reject package'}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+const itemCount = (items) => {
+  const n = items.reduce((sum, i) => sum + i.quantity, 0);
+  return `${n} ${n === 1 ? 'item' : 'items'}`;
+};
+
+/** The order's packages, one per seller, each moved along on its own. */
+function PackagesPanel({ order, canFulfil, onDone }) {
+  const [rejecting, setRejecting] = useState(null);
+  const count = order.packages.length;
+  return (
+    <Paper variant="outlined" sx={{ p: 3 }} component="section" aria-labelledby="packages-heading">
+      <Typography id="packages-heading" variant="h4" component="h2" sx={{ mb: 0.5 }}>{count > 1 ? 'Packages' : 'Fulfilment'}</Typography>
+      {count > 1 && (
+        <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
+          One per seller. Shops send their own and move them along in their seller panel.
+        </Typography>
+      )}
+      {!canFulfil && (
+        <Typography sx={{ color: 'text.secondary', mb: 2 }}>
+          {order.fulfillmentStatus === 'CANCELLED' ? `Cancelled ${dateTime(order.cancelledAt)}.` : 'Only paid or cash on delivery orders can be shipped.'}
+        </Typography>
+      )}
+      <Box sx={{ display: 'grid', gap: 3 }}>
+        {order.packages.map((p) => {
+          const live = !['REJECTED', 'CANCELLED'].includes(p.status);
+          return (
+            <Box key={p.id} sx={{ display: 'grid', gap: 1.5, ...(count > 1 && { pt: 2, borderTop: 1, borderColor: 'divider' }) }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                <Typography sx={{ fontWeight: 700 }}>
+                  {count > 1 && `${p.number}. `}
+                  {p.seller ? <Link component={RouterLink} to={`/admin/sellers/${p.seller.id}`}>{p.seller.name}</Link> : 'The store'}
+                </Typography>
+                <PackageChip status={p.status} />
+              </Box>
+              {count > 1 && (
+                <Typography variant="body2" sx={{ color: 'text.secondary', mt: -1 }}>
+                  {itemCount(p.items)}, {money(Number(p.subtotal) - Number(p.discount), order.currency)}
+                </Typography>
+              )}
+              {p.status === 'REJECTED' && (
+                <Typography variant="body2" sx={{ color: 'error.main' }}>
+                  Rejected {dateTime(p.closedAt)}{p.rejectReason ? `: ${p.rejectReason}` : ''}
+                  {p.refunded != null && ` (${money(p.refunded, order.currency)} ${order.paymentMethod === 'CASH_ON_DELIVERY' ? 'taken off the total' : 'refunded'})`}
+                </Typography>
+              )}
+              {canFulfil && live && <PackageForm order={order} pkg={p} onDone={onDone} />}
+              {canFulfil && live && ['NEW', 'ACCEPTED', 'PACKED'].includes(p.status) && (
+                <Button color="error" size="small" onClick={() => setRejecting(p)} sx={{ justifySelf: 'start' }}>Reject package</Button>
+              )}
+              {p.shippedAt && live && <Typography variant="body2" sx={{ color: 'text.secondary' }}>Shipped {dateTime(p.shippedAt)}</Typography>}
+              {p.deliveredAt && live && <Typography variant="body2" sx={{ color: 'text.secondary', mt: -1 }}>Delivered {dateTime(p.deliveredAt)}</Typography>}
+            </Box>
+          );
+        })}
+      </Box>
+      {rejecting && <RejectPackageDialog order={order} pkg={rejecting} onClose={() => setRejecting(null)}
+        onDone={(message) => { setRejecting(null); onDone(message); }} />}
+    </Paper>
   );
 }
 
@@ -155,10 +254,13 @@ export default function AdminOrderDetailPage() {
   const cancelled = order.fulfillmentStatus === 'CANCELLED';
   const canFulfil = (paid || cashDue) && !cancelled;
   const canRefund = paid && Number(order.total) > Number(order.refunded);
-  const canCancel = cashDue
-    ? ['UNFULFILLED', 'PROCESSING', 'SHIPPED'].includes(order.fulfillmentStatus)
+  // the packages still being sent decide: a card order can't be cancelled once one has left, a cash order once one arrived
+  const live = (order.packages ?? []).filter((p) => !['REJECTED', 'CANCELLED'].includes(p.status));
+  const split = live.length > 1;
+  const canCancel = !cancelled && (cashDue
+    ? !live.some((p) => p.status === 'DELIVERED')
     : ['PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(order.paymentStatus)
-      && ['UNFULFILLED', 'PROCESSING'].includes(order.fulfillmentStatus);
+      && !live.some((p) => ['SHIPPED', 'DELIVERED'].includes(p.status)));
   const done = (message) => { setDialog(null); showToast(message); };
   const confirmCash = async () => {
     const result = await recordCash(order.orderId);
@@ -179,7 +281,7 @@ export default function AdminOrderDetailPage() {
       />
       {cashDue && !cancelled && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          Cash on delivery: the courier collects {money(order.total, order.currency)} from {order.shippingAddress.firstName} ({order.shippingAddress.phoneNumber}).
+          Cash on delivery: {split ? `${money(order.total, order.currency)} in all, each package's courier collecting its share,` : `the courier collects ${money(order.total, order.currency)}`} from {order.shippingAddress.firstName} ({order.shippingAddress.phoneNumber}).
           Record the cash once you have it; the order then counts in sales.
         </Alert>
       )}
@@ -191,20 +293,11 @@ export default function AdminOrderDetailPage() {
       )}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 340px' }, gap: 3, alignItems: 'start' }}>
         <Paper variant="outlined" sx={{ p: 3 }}>
-          <OrderSummary order={order} />
+          <OrderSummary order={order} storeLabels />
           <Typography variant="body2" sx={{ color: 'text.secondary', mt: 2 }}>Phone {order.shippingAddress.phoneNumber}</Typography>
         </Paper>
         <Box sx={{ display: 'grid', gap: 3 }}>
-          <Paper variant="outlined" sx={{ p: 3 }}>
-            <Typography variant="h4" component="h2" sx={{ mb: 2 }}>Fulfilment</Typography>
-            {canFulfil ? <FulfillmentForm order={order} onDone={showToast} /> : (
-              <Typography sx={{ color: 'text.secondary' }}>
-                {cancelled ? `Cancelled ${dateTime(order.cancelledAt)}.` : 'Only paid or cash on delivery orders can be shipped.'}
-              </Typography>
-            )}
-            {order.shippedAt && <Typography variant="body2" sx={{ color: 'text.secondary', mt: 2 }}>Shipped {dateTime(order.shippedAt)}</Typography>}
-            {order.deliveredAt && <Typography variant="body2" sx={{ color: 'text.secondary' }}>Delivered {dateTime(order.deliveredAt)}</Typography>}
-          </Paper>
+          <PackagesPanel order={order} canFulfil={canFulfil} onDone={showToast} />
           <OrderReturnsPanel orderId={order.orderId} />
           {order.refunds.length > 0 && (
             <Paper variant="outlined" sx={{ p: 3 }}>

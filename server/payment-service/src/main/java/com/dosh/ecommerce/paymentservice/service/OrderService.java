@@ -291,10 +291,30 @@ public class OrderService {
         order.setDeliveryType(shipping.label());
         order.setCurrency(currency);
 
+        // one package per seller: the store's own items first, then the shops by name
+        Map<Long, CatalogClient.CatalogSeller> sellers = new HashMap<>();
+        quantities.keySet().forEach(line -> {
+            CatalogClient.CatalogSeller seller = products.get(line.productId()).seller();
+            sellers.put(seller == null ? null : seller.id(), seller);
+        });
+        Map<Long, SubOrder> packages = new LinkedHashMap<>();
+        sellers.values().stream()
+                .sorted(Comparator.comparing((CatalogClient.CatalogSeller seller) -> seller != null)
+                        .thenComparing(seller -> seller == null ? "" : seller.name(), String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(seller -> seller == null ? 0L : seller.id()))
+                .forEach(seller -> {
+                    SubOrder sub = seller == null ? new SubOrder(packages.size() + 1, null, null, null)
+                            : new SubOrder(packages.size() + 1, seller.id(), seller.name(), seller.slug());
+                    packages.put(seller == null ? null : seller.id(), sub);
+                    order.addSubOrder(sub);
+                });
+
         long subtotal = 0;
         for (Map.Entry<Line, Integer> line : quantities.entrySet()) {
             CatalogProduct p = products.get(line.getKey().productId());
             OrderItem item = new OrderItem();
+            SubOrder sub = packages.get(p.seller() == null ? null : p.seller().id());
+            item.setSubOrder(sub);
             item.setProductId(p.id());
             p.variant(line.getKey().variantId()).ifPresent(v -> {
                 item.setVariantId(v.id());
@@ -308,6 +328,7 @@ public class OrderService {
             item.setQuantity(line.getValue());
             order.addItem(item);
             subtotal = Math.addExact(subtotal, item.getLineTotalCents());
+            sub.setSubtotalCents(Math.addExact(sub.getSubtotalCents(), item.getLineTotalCents()));
         }
         order.setSubtotalCents(subtotal);
         long discount = 0;
@@ -316,6 +337,12 @@ public class OrderService {
             DiscountClient.Quote quote = discounts.quote(code, subtotal, order.getCustomerEmail(), username);
             discount = Math.min(Math.max(quote.discountCents(), 0), subtotal);
             order.setDiscount(quote.code(), discount);
+        }
+        // the discount is shared between the packages by value, so a rejected package gives back its own share
+        List<SubOrder> subs = order.getSubOrders();
+        long[] shares = Money.split(discount, subs.stream().mapToLong(SubOrder::getSubtotalCents).toArray());
+        for (int i = 0; i < subs.size(); i++) {
+            subs.get(i).setDiscountCents(shares[i]);
         }
         order.setDeliveryChargeCents(shipping.chargeCents());
         order.setTotalCents(Math.addExact(subtotal - discount, shipping.chargeCents()));

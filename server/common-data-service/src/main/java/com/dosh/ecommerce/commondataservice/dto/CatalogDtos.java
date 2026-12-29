@@ -67,9 +67,10 @@ public final class CatalogDtos {
 
     /** Used by the shopping bag and by payment-service to price orders. */
     /** What the other services read about products (bag, checkout, saved items, reviews, discounts). */
+    /** seller: the marketplace shop selling it, or null for the store's own products. */
     public record ProductSummary(Long id, String name, BigDecimal price, String imageUrl, String brand,
                                  int stock, boolean active, BigDecimal rating, int reviewCount,
-                                 List<VariantView> variants) {
+                                 List<VariantView> variants, Ref seller) {
     }
 
     /** Sent by review-service whenever a product's visible reviews change. average is null with no reviews. */

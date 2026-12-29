@@ -45,6 +45,19 @@ export const sellerApi = api.injectEndpoints({
     /** departments | categories | brands: what a product can be filed under (the store sets these up). */
     getSellerChoices: build.query({ query: (kind) => `catalog/seller/${kind}` }),
 
+    // ---- the seller's own orders and customers (payment-service's /seller/ routes) ----
+    /** show: ALL | NEW | ACCEPTED | PACKED | SHIPPED | DELIVERED | CLOSED | OPEN */
+    getSellerOrders: build.query({ query: (params) => `payment/seller/orders${toQuery(params)}`, providesTags: ['SellerOrders'] }),
+    getSellerOrderCounts: build.query({ query: () => 'payment/seller/orders/counts', providesTags: ['SellerOrders'] }),
+    getSellerOrder: build.query({ query: (id) => `payment/seller/orders/${id}`, providesTags: ['SellerOrders'] }),
+    /** action: accept | pack | ship ({ carrier, trackingNumber }) | deliver | reject ({ reason }) */
+    sellerOrderAction: build.mutation({
+      query: ({ id, action, body }) => ({ url: `payment/seller/orders/${id}/${action}`, method: 'POST', body: body ?? {} }),
+      invalidatesTags: ['SellerOrders', 'SellerProducts', 'Orders', 'AdminOrders'],
+    }),
+    getSellerCustomers: build.query({ query: (params) => `payment/seller/customers${toQuery(params)}`, providesTags: ['SellerOrders'] }),
+    getSellerSales: build.query({ query: (params) => `payment/seller/sales${toQuery(params)}`, providesTags: ['SellerOrders'] }),
+
     // ---- the store's admins ----
     getAdminSellers: build.query({
       query: (params) => `seller/admin/sellers${toQuery(params)}`,
@@ -66,6 +79,8 @@ export const {
   useGetMyShopQuery, useApplyForShopMutation, useUpdateMyShopMutation, useGetShopQuery,
   useGetSellerProductsQuery, useGetSellerProductQuery, useSaveSellerProductMutation, useDeleteSellerProductMutation,
   useGetSellerChoicesQuery, useGetSellerSummaryQuery,
+  useGetSellerOrdersQuery, useGetSellerOrderCountsQuery, useGetSellerOrderQuery, useSellerOrderActionMutation,
+  useGetSellerCustomersQuery, useGetSellerSalesQuery,
   useGetAdminSellersQuery, useGetAdminSellerCountsQuery, useGetAdminSellerQuery, useDecideSellerMutation,
 } = sellerApi;
 

@@ -59,4 +59,9 @@ public final class ShopDtos {
 
     public record PageResponse<T>(List<T> items, long total, int page, int size) {
     }
+
+    /** For the other services: who runs a shop and where to email it. */
+    public record ShopContact(Long id, String name, String slug, ShopStatus status, String ownerUsername,
+                              String contactEmail) {
+    }
 }

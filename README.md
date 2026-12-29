@@ -58,6 +58,8 @@ How they work together:
 - **Auth → notifications**: password reset emails.
 - **Sellers → catalog, notifications**: each shop's name and status (the catalog shows or hides the shop's
   products to match), and the emails about applications and decisions, sent and retried until they arrive.
+- **Orders → sellers**: which shop a signed-in seller owns, and each shop's status and contact email, for a
+  seller's own orders and the emails about them.
 
 A service that is down never loses an update: ratings, product deletions and order events are kept and sent
 again until they arrive. Admin is a role, not a service: each service checks the `ADMIN` role in the token
@@ -222,8 +224,26 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   the seller changing them; reinstating it puts back exactly what was on sale. seller-account-service owns the
   shops; the catalog keeps a copy of each shop's name and status, sent within seconds and retried until it
   arrives.
-- **Not yet**: the store's admins handle orders for sellers' products for now; sellers' own orders, shipping,
-  commission and payouts come next. Low-stock emails cover the store's own products only.
+- **One order, a package per seller**: the shopper has one bag, one checkout and one payment. The order is
+  split into packages, one for the store's own products and one per shop, each with its own number
+  (`16-2` is package 2 of order 16), status and tracking. A discount is shared between packages by their value;
+  on a cash order each package's courier collects that package's share of the total.
+- **Sellers' orders**: the seller panel's **Orders** lists only the seller's own packages, the waiting ones first
+  and oldest first, with the count beside **Orders** in the menu. A seller accepts or rejects a new order (with a
+  reason the customer sees), marks it packed, prints a 4×6 shipping label (address, a scannable Code 128 barcode,
+  the cash to collect and a packing list), ships it with the courier and tracking number, and marks it delivered.
+  **Customers** lists who bought from the shop. Sellers are emailed each new order and each cancellation; once a
+  package is rejected or cancelled, its customer's street address, phone and email are hidden from the seller.
+- **Rejecting a package** puts its items back in stock and, on a card order, refunds its share at once; on a
+  cash order it comes off what the customer pays. The rest of the order goes ahead; rejecting the last package
+  cancels the order. Customers are emailed when each shop's package is sent or can't be sent, and the order
+  page and tracking show each package with who sends it.
+- **Admins** see every package of an order in **Admin → Orders**, can move any of them along or reject one, and
+  filter the list by shop (**Sold by**). A cash order is paid when the admins record the cash, as before.
+- **Not yet**: commission, seller balances and payouts come next. Low-stock emails cover the store's own products
+  only.
+- **Upgrading orders**: on its first start, payment-service gives each existing order one package (the store's),
+  at its current step, so older orders keep working.
 - **Upgrading**: the seller service no longer uses MongoDB. `docker compose up -d --remove-orphans` stops the old
   MongoDB container, and `docker volume ls` shows its `mongo-data` volume, which can be removed by hand.
 
@@ -344,7 +364,9 @@ tracking (only with the right email, never the address), back-in-stock emails (o
 guides, delivered emails (only for new orders), low-stock emails (once per drop, retried safely), the CSV export
 (columns, date range, formula-safe text), marketplace shops (one per account, unique names, approval and
 rejection with a reason, suspension that hides a shop's products and reinstatement that restores only what was on
-sale, sellers changing only their own products, emails retried with the same key), returns (the
+sale, sellers changing only their own products, emails retried with the same key), orders split into a package
+per seller (discount shares, cash per package, rejecting a package taking it off the bill or refunding it and
+restocking it once, the last one cancelling the order, sellers seeing only their own packages), returns (the
 window, quantities, approval, refunds that are never sent twice, restocking only what the order took), verified-buyer
 reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
 events, ratings, product deletions).
@@ -376,7 +398,12 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `POST /api/payment/payment/confirm`, `POST /api/payment/payment/cash-on-delivery`,
   `POST /api/payment/payment/webhook`, `POST /api/payment/orders/track`, `GET /api/payment/orders`, `GET /api/payment/orders/{id}`,
   `POST /api/payment/orders/{id}/cancel`, `GET|POST /orders/{id}/returns`, `POST /orders/{id}/returns/{returnId}/withdraw`;
-  admin: `GET /api/payment/admin/orders`, `GET /admin/orders/{id}`, `PATCH /admin/orders/{id}/fulfillment`,
+  sellers (signed in, own packages only): `GET /api/payment/seller/orders` (`show` ALL, OPEN, NEW, ACCEPTED,
+  PACKED, SHIPPED, DELIVERED or CLOSED; `q`), `GET /seller/orders/counts`, `GET /seller/orders/{id}`,
+  `POST /seller/orders/{id}/accept|pack|ship|deliver|reject`, `GET /seller/customers` (`q`), `GET /seller/sales?days=`;
+  admin: `GET /api/payment/admin/orders` (`seller`: `store`, `shops` or a shop's id), `GET /admin/orders/{id}`,
+  `PATCH /admin/orders/{id}/fulfillment` (every package), `PATCH /admin/orders/{id}/packages/{packageId}`,
+  `POST /admin/orders/{id}/packages/{packageId}/reject`,
   `POST /admin/orders/{id}/refunds`, `POST /admin/orders/{id}/cancel`, `POST /admin/orders/{id}/cash-received`,
   `GET /admin/orders/export` (the list's filters, `kind` ORDERS or ITEMS, `from`, `to`, `timeZone`; CSV),
   `GET /admin/stats`, `GET /admin/returns` (`status`, `orderId`, `q`), `GET /admin/returns/counts`,

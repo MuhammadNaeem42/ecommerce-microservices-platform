@@ -1,6 +1,8 @@
 import Box from '@mui/material/Box';
 import Link from '@mui/material/Link';
 import Typography from '@mui/material/Typography';
+import OrderPackages from './OrderPackages';
+import { showsPackages } from '../utils/packages';
 import ProductImage from './ProductImage';
 import { FulfillmentChip, PaymentChip } from './StatusChip';
 import { dateTime, money } from '../utils/format';
@@ -14,8 +16,29 @@ function Row({ label, value, strong }) {
   );
 }
 
-/** Everything a customer (or admin) needs to know about one order. */
-export default function OrderSummary({ order }) {
+function ItemRow({ item: i, currency }) {
+  return (
+    <Box component="li" sx={{ display: 'grid', gridTemplateColumns: '64px 1fr auto', gap: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
+      <ProductImage src={i.imageUrl} alt="" sx={{ borderRadius: 1 }} />
+      <Box>
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>{i.brand}</Typography>
+        <Typography sx={{ fontWeight: 600 }}>{i.productName}</Typography>
+        {(i.color || i.size) && (
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>{[i.color, i.size].filter(Boolean).join(', ')}</Typography>
+        )}
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>{i.quantity} × {money(i.unitPrice, currency)}</Typography>
+      </Box>
+      <Typography sx={{ fontWeight: 600 }}>{money(i.lineTotal, currency)}</Typography>
+    </Box>
+  );
+}
+
+/**
+ * Everything a customer (or admin) needs to know about one order. An order with marketplace shops' items is shown
+ * package by package. storeLabels: the store's words for package steps (admins), not the customer's.
+ */
+export default function OrderSummary({ order, storeLabels = false }) {
+  const packages = showsPackages(order);
   const a = order.shippingAddress;
   return (
     <Box>
@@ -30,28 +53,20 @@ export default function OrderSummary({ order }) {
       {order.paymentFailed && order.failureReason && (
         <Typography sx={{ mb: 2, color: 'error.main', fontWeight: 600 }}>{order.failureReason}</Typography>
       )}
-      {order.trackingNumber && (
+      {order.trackingNumber && !packages && (
         <Typography sx={{ mb: 2 }}>
           Tracking: <strong>{order.carrier ? `${order.carrier} ` : ''}{order.trackingNumber}</strong>
         </Typography>
       )}
 
-      <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, borderTop: 1, borderColor: 'divider' }}>
-        {order.items.map((i) => (
-          <Box component="li" key={`${i.productId}:${i.variantId ?? ''}`} sx={{ display: 'grid', gridTemplateColumns: '64px 1fr auto', gap: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
-            <ProductImage src={i.imageUrl} alt="" sx={{ borderRadius: 1 }} />
-            <Box>
-              <Typography variant="body2" sx={{ color: 'text.secondary' }}>{i.brand}</Typography>
-              <Typography sx={{ fontWeight: 600 }}>{i.productName}</Typography>
-              {(i.color || i.size) && (
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>{[i.color, i.size].filter(Boolean).join(', ')}</Typography>
-              )}
-              <Typography variant="body2" sx={{ color: 'text.secondary' }}>{i.quantity} × {money(i.unitPrice, order.currency)}</Typography>
-            </Box>
-            <Typography sx={{ fontWeight: 600 }}>{money(i.lineTotal, order.currency)}</Typography>
-          </Box>
-        ))}
-      </Box>
+      {packages ? (
+        <OrderPackages order={order} storeLabels={storeLabels}
+          renderItem={(item) => <ItemRow key={`${item.productId}:${item.variantId ?? ''}`} item={item} currency={order.currency} />} />
+      ) : (
+        <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, borderTop: 1, borderColor: 'divider' }}>
+          {order.items.map((i) => <ItemRow key={`${i.productId}:${i.variantId ?? ''}`} item={i} currency={order.currency} />)}
+        </Box>
+      )}
 
       <Box sx={{ mt: 2, maxWidth: 360, ml: 'auto' }}>
         <Row label="Subtotal" value={money(order.subtotal, order.currency)} />

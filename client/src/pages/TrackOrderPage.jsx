@@ -15,6 +15,8 @@ import Typography from '@mui/material/Typography';
 import { useTrackOrderMutation } from '../api/paymentApi';
 import { errorMessage, fieldErrors } from '../api/api';
 import { selectUser } from '../app/authSlice';
+import OrderPackages from '../components/OrderPackages';
+import { showsPackages } from '../utils/packages';
 import ProductImage from '../components/ProductImage';
 import { dateTime, money, shortDate } from '../utils/format';
 
@@ -50,8 +52,22 @@ function Progress({ order }) {
           <StepLabel optional={order.deliveredAt && <Typography variant="caption">{shortDate(order.deliveredAt)}</Typography>}>Delivered</StepLabel>
         </Step>
       </Stepper>
-      {tracking && step === 2 && <Typography sx={{ mt: 2 }}>Tracking number: <strong>{tracking}</strong></Typography>}
+      {tracking && step === 2 && !showsPackages(order) && <Typography sx={{ mt: 2 }}>Tracking number: <strong>{tracking}</strong></Typography>}
     </>
+  );
+}
+
+function TrackedItem({ item }) {
+  return (
+    <Box component="li" sx={{ display: 'flex', gap: 1.5, alignItems: 'center', py: 0.75 }}>
+      <Box sx={{ width: 56, flexShrink: 0 }}><ProductImage src={item.imageUrl} alt="" ratio="1 / 1" sx={{ borderRadius: 0.5 }} /></Box>
+      <Box>
+        <Typography sx={{ fontWeight: 600 }}>{item.productName}</Typography>
+        <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+          {[item.option, `Qty ${item.quantity}`].filter(Boolean).join(', ')}
+        </Typography>
+      </Box>
+    </Box>
   );
 }
 
@@ -65,19 +81,15 @@ function TrackedOrder({ order, user }) {
       <Typography sx={{ color: 'text.secondary', mb: 2 }}>Placed {dateTime(order.createdAt)}</Typography>
       <Progress order={order} />
 
-      <Box sx={{ display: 'grid', gap: 1.5, mt: 3 }}>
-        {order.items.map((item, i) => (
-          <Box key={i} sx={{ display: 'flex', gap: 1.5, alignItems: 'center' }}>
-            <Box sx={{ width: 56, flexShrink: 0 }}><ProductImage src={item.imageUrl} alt="" ratio="1 / 1" sx={{ borderRadius: 0.5 }} /></Box>
-            <Box>
-              <Typography sx={{ fontWeight: 600 }}>{item.productName}</Typography>
-              <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                {[item.option, `Qty ${item.quantity}`].filter(Boolean).join(', ')}
-              </Typography>
-            </Box>
-          </Box>
-        ))}
-      </Box>
+      {showsPackages(order) ? (
+        <Box sx={{ mt: 3 }}>
+          <OrderPackages order={order} renderItem={(item, i) => <TrackedItem key={i} item={item} />} />
+        </Box>
+      ) : (
+        <Box component="ul" sx={{ display: 'grid', gap: 1.5, mt: 3, mb: 0, p: 0, listStyle: 'none' }}>
+          {order.items.map((item, i) => <TrackedItem key={i} item={item} />)}
+        </Box>
+      )}
 
       <Box component="dl" sx={{ display: 'grid', gridTemplateColumns: 'max-content 1fr', columnGap: 3, rowGap: 0.75, mt: 3, mb: 0,
         '& dt': { color: 'text.secondary' }, '& dd': { m: 0 } }}>

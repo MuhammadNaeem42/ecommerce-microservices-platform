@@ -105,6 +105,22 @@ public class ShopService {
     }
 
     @Transactional(readOnly = true)
+    public ShopContact contact(Long id) {
+        return contact(shops.findById(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Shop not found.")));
+    }
+
+    @Transactional(readOnly = true)
+    public ShopContact contactOfOwner(String username) {
+        return contact(shops.findByOwnerUsername(username)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Shop not found.")));
+    }
+
+    private static ShopContact contact(Shop shop) {
+        return new ShopContact(shop.getId(), shop.getName(), shop.getSlug(), shop.getStatus(), shop.getOwnerUsername(),
+                shop.getContactEmail());
+    }
+
+    @Transactional(readOnly = true)
     public AdminShop get(Long id) {
         return admin(find(id));
     }

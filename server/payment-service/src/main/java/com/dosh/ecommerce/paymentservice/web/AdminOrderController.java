@@ -56,9 +56,10 @@ public class AdminOrderController {
                                        @RequestParam(required = false) PaymentStatus paymentStatus,
                                        @RequestParam(required = false) FulfillmentStatus fulfillmentStatus,
                                        @RequestParam(defaultValue = "false") boolean includeUnpaid,
+                                       @RequestParam(defaultValue = "") String seller,
                                        @RequestParam(defaultValue = "0") int page,
                                        @RequestParam(defaultValue = "20") int size) {
-        return admin.list(q, paymentStatus, fulfillmentStatus, includeUnpaid, page, size);
+        return admin.list(q, paymentStatus, fulfillmentStatus, includeUnpaid, seller, page, size);
     }
 
     @GetMapping("/orders/{id}")
@@ -69,6 +70,19 @@ public class AdminOrderController {
     @PatchMapping("/orders/{id}/fulfillment")
     public OrderView fulfillment(@PathVariable Long id, @Valid @RequestBody FulfillmentRequest request) {
         return admin.updateFulfillment(id, request);
+    }
+
+    /** One package of the order: any step, with its courier and tracking number. */
+    @PatchMapping("/orders/{id}/packages/{packageId}")
+    public OrderView updatePackage(@PathVariable Long id, @PathVariable Long packageId,
+                                   @Valid @RequestBody PackageStatusRequest request) {
+        return admin.updatePackage(id, packageId, request);
+    }
+
+    @PostMapping("/orders/{id}/packages/{packageId}/reject")
+    public OrderView rejectPackage(@PathVariable Long id, @PathVariable Long packageId,
+                                   @Valid @RequestBody RejectRequest request, Authentication authentication) {
+        return admin.rejectPackage(id, packageId, request, authentication.getName());
     }
 
     @PostMapping("/orders/{id}/refunds")

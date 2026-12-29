@@ -132,6 +132,16 @@ public class CustomerOrder {
     @OrderBy("id")
     private List<OrderItem> items = new ArrayList<>();
 
+    /**
+     * One package per seller (the store's own items are one too), loaded with a second query: two lists cannot be
+     * fetched in one join.
+     */
+    @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @org.hibernate.annotations.Fetch(org.hibernate.annotations.FetchMode.SELECT)
+    @org.hibernate.annotations.BatchSize(size = 100)
+    @OrderBy("number")
+    private List<SubOrder> subOrders = new ArrayList<>();
+
     private Instant createdAt;
     private Instant updatedAt;
     private Instant paidAt;
@@ -166,6 +176,91 @@ public class CustomerOrder {
     public void addItem(OrderItem item) {
         item.setOrder(this);
         items.add(item);
+    }
+
+    public void addSubOrder(SubOrder subOrder) {
+        subOrder.setOrder(this);
+        subOrders.add(subOrder);
+    }
+
+    public List<SubOrder> getSubOrders() { return subOrders; }
+
+    public java.util.Optional<SubOrder> subOrder(Long id) {
+        return subOrders.stream().filter(s -> s.getId().equals(id)).findFirst();
+    }
+
+    /** The package an item is sent in (looked up here, where the packages are loaded, not through the item). */
+    public java.util.Optional<SubOrder> packageOf(OrderItem item) {
+        return subOrders.stream().filter(item::belongsTo).findFirst();
+    }
+
+    /** Packages still being sent (not rejected or cancelled). */
+    public List<SubOrder> liveSubOrders() {
+        return subOrders.stream().filter(SubOrder::isLive).toList();
+    }
+
+    /** Sent in more than one package: each gets its own shipping emails. */
+    public boolean isSplit() {
+        return subOrders.size() > 1;
+    }
+
+    /**
+     * Marks the order changed even when none of its own columns did (a package moved on), so OrderEvents looks at it
+     * again and anyone holding an older copy cannot save over it.
+     */
+    public void touch() {
+        updatedAt = Instant.now();
+        eventsPending = true;
+    }
+
+    /**
+     * Works the order's status out from its packages: delivered once every package still being sent is delivered,
+     * shipped once all have left, being prepared as soon as one is accepted, and cancelled when none is left. The
+     * order's carrier and tracking number are its package's when it has only one.
+     */
+    public void syncFulfillment() {
+        if (subOrders.isEmpty()) {
+            return; // an order from before packages; filled in at startup
+        }
+        touch();
+        List<SubOrder> live = liveSubOrders();
+        if (live.isEmpty()) {
+            fulfillmentStatus = FulfillmentStatus.CANCELLED;
+            if (cancelledAt == null) {
+                cancelledAt = Instant.now();
+            }
+            return;
+        }
+        boolean allDelivered = live.stream().allMatch(s -> s.getStatus() == SubOrderStatus.DELIVERED);
+        boolean allSent = live.stream().allMatch(s -> s.getStatus().isSent());
+        boolean started = live.stream().anyMatch(s -> s.getStatus() != SubOrderStatus.NEW);
+        fulfillmentStatus = allDelivered ? FulfillmentStatus.DELIVERED : allSent ? FulfillmentStatus.SHIPPED
+                : started ? FulfillmentStatus.PROCESSING : FulfillmentStatus.UNFULFILLED;
+        shippedAt = live.stream().map(SubOrder::getShippedAt).filter(java.util.Objects::nonNull).min(Instant::compareTo).orElse(null);
+        deliveredAt = allDelivered ? live.stream().map(SubOrder::getDeliveredAt).filter(java.util.Objects::nonNull)
+                .max(Instant::compareTo).orElse(null) : null;
+        SubOrder only = live.size() == 1 ? live.getFirst() : null;
+        carrier = only == null ? null : only.getCarrier();
+        trackingNumber = only == null ? null : only.getTrackingNumber();
+    }
+
+    /** Cancels the whole order: every package still being sent stops too. */
+    public void cancelAll(String reason, Instant now) {
+        liveSubOrders().forEach(s -> s.cancel(now));
+        fulfillmentStatus = FulfillmentStatus.CANCELLED;
+        cancelReason = reason;
+        cancelledAt = now;
+        touch();
+    }
+
+    /**
+     * A cash on delivery package was rejected before anything was paid: its items, less their share of the discount,
+     * come off what the customer owes.
+     */
+    public void takeOffBill(SubOrder subOrder) {
+        subtotalCents -= subOrder.getSubtotalCents();
+        discountCents = getDiscountCents() - subOrder.getDiscountCents();
+        totalCents -= subOrder.netCents();
     }
 
     public long refundableCents() {

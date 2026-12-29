@@ -3,11 +3,15 @@ package com.dosh.ecommerce.paymentservice.service;
 import com.dosh.ecommerce.paymentservice.client.DiscountClient;
 import com.dosh.ecommerce.paymentservice.client.NotificationClient;
 import com.dosh.ecommerce.paymentservice.client.RecommendationClient;
+import com.dosh.ecommerce.paymentservice.client.SellerClient;
 import com.dosh.ecommerce.paymentservice.entity.CustomerOrder;
 import com.dosh.ecommerce.paymentservice.entity.FulfillmentStatus;
 import com.dosh.ecommerce.paymentservice.entity.OrderItem;
 import com.dosh.ecommerce.paymentservice.entity.PaymentStatus;
+import com.dosh.ecommerce.paymentservice.entity.SubOrder;
+import com.dosh.ecommerce.paymentservice.entity.SubOrderStatus;
 import com.dosh.ecommerce.paymentservice.repository.CustomerOrderRepository;
+import com.dosh.ecommerce.paymentservice.repository.SubOrderRepository;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -46,12 +50,16 @@ public class OrderEvents {
     private final DiscountClient discounts;
     private final RecommendationClient recommendations;
     private final NotificationClient notifications;
+    private final SellerClient sellers;
+    private final SubOrderRepository subOrders;
     private final int returnWindowDays;
 
     public OrderEvents(CustomerOrderRepository orders, DiscountClient discounts,
-                       RecommendationClient recommendations, NotificationClient notifications,
-                       @Value("${returns.window-days:30}") int returnWindowDays) {
+                       RecommendationClient recommendations, NotificationClient notifications, SellerClient sellers,
+                       SubOrderRepository subOrders, @Value("${returns.window-days:30}") int returnWindowDays) {
         this.orders = orders;
+        this.sellers = sellers;
+        this.subOrders = subOrders;
         this.discounts = discounts;
         this.recommendations = recommendations;
         this.notifications = notifications;
@@ -119,9 +127,64 @@ public class OrderEvents {
                 sent.add(event);
             }
             emailed = String.join(",", sent);
+            for (SubOrder sub : order.getSubOrders()) {
+                if (!publishPackage(order, sub, sent.contains(OrderEmails.PLACED))) {
+                    done = false;
+                }
+            }
         }
 
         // only if nobody changed the order meanwhile; otherwise it is looked at again on the next run
         orders.markEventsPublished(order.getId(), order.getVersion(), !done, reco, discount, emailed);
+    }
+
+    /** Emails about one package (see PackageEmails); false if one could not go out yet. */
+    private boolean publishPackage(CustomerOrder order, SubOrder sub, boolean confirmationSent) {
+        Set<String> customerSent = OrderEmails.parse(sub.getCustomerEmailed());
+        Set<String> sellerSent = OrderEmails.parse(sub.getSellerEmailed());
+        int before = customerSent.size() + sellerSent.size();
+        boolean done = true;
+
+        if (confirmationSent) { // after the order's confirmation, never before it
+            for (String event : PackageEmails.customerWanted(order, sub, customerSent)) {
+                if (customerSent.contains(event)) {
+                    continue;
+                }
+                if (!notifications.orderEmail(PackageEmails.customerEmail(order, sub, event))) {
+                    done = false;
+                    break;
+                }
+                customerSent.add(event);
+            }
+        }
+
+        List<String> sellerEvents = PackageEmails.sellerWanted(order, sub, sellerSent).stream()
+                .filter(e -> !sellerSent.contains(e)).toList();
+        if (!sellerEvents.isEmpty()) {
+            SellerClient.Lookup shop = sellers.byId(sub.getSellerId());
+            if (shop == null || shop.found() == SellerClient.Found.UNAVAILABLE) {
+                done = false;
+            } else if (shop.found() == SellerClient.Found.GONE || shop.shop().contactEmail() == null
+                    || shop.shop().contactEmail().isBlank()) {
+                sellerSent.addAll(sellerEvents); // nobody to tell
+            } else {
+                for (String event : sellerEvents) {
+                    boolean ownRejection = PackageEmails.CANCELLED.equals(event)
+                            && sub.getStatus() == SubOrderStatus.REJECTED
+                            && Objects.equals(sub.getClosedBy(), shop.shop().ownerUsername());
+                    if (!ownRejection && !notifications.sellerOrderEmail(PackageEmails.sellerEmail(order, sub, event,
+                            shop.shop().contactEmail(), shop.shop().name()))) {
+                        done = false;
+                        break;
+                    }
+                    sellerSent.add(event);
+                }
+            }
+        }
+
+        if (customerSent.size() + sellerSent.size() != before) {
+            subOrders.markEmailed(sub.getId(), String.join(",", customerSent), String.join(",", sellerSent));
+        }
+        return done;
     }
 }

@@ -231,8 +231,9 @@ export function SellerDetailPage() {
             {s.statusNote && <Typography sx={{ mt: 1 }}>Reason given: {s.statusNote}</Typography>}
           </Paper>
           <Paper variant="outlined" sx={{ p: 3, display: 'grid', gap: 1, justifyItems: 'start' }}>
-            <Typography variant="h4" component="h2">Products</Typography>
+            <Typography variant="h4" component="h2">Products and orders</Typography>
             <Button component={RouterLink} to={`/admin/products?seller=${s.id}`} sx={{ ml: -1 }}>See this shop’s products</Button>
+            <Button component={RouterLink} to={`/admin/orders?seller=${s.id}`} sx={{ ml: -1 }}>See orders with its items</Button>
             {s.status === 'APPROVED' && <Button component={RouterLink} to={`/shops/${s.slug}`} sx={{ ml: -1 }}>Open the shop page</Button>}
           </Paper>
         </Box>

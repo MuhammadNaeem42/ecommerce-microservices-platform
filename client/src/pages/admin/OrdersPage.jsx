@@ -21,6 +21,7 @@ import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import FileDownloadOutlined from '@mui/icons-material/FileDownloadOutlined';
 import Button from '@mui/material/Button';
 import { useGetAdminOrdersQuery } from '../../api/paymentApi';
+import { useGetAdminSellerQuery } from '../../api/sellerApi';
 import { errorMessage } from '../../api/api';
 import EmptyState from '../../components/EmptyState';
 import { FulfillmentChip, PaymentChip } from '../../components/StatusChip';
@@ -39,11 +40,14 @@ export default function AdminOrdersPage() {
     fulfillmentStatus: params.get('fulfillmentStatus') ?? '',
     includeUnpaid: params.get('includeUnpaid') === 'true',
   };
+  const seller = params.get('seller') ?? '';
+  const shopId = /^\d+$/.test(seller) ? seller : null;
+  const { data: shop } = useGetAdminSellerQuery(shopId, { skip: !shopId });
   const page = Number(params.get('page') ?? 0);
   const size = Number(params.get('size') ?? 25);
   const { data, isLoading, isFetching, error } = useGetAdminOrdersQuery({
     q: query, paymentStatus: filters.paymentStatus, fulfillmentStatus: filters.fulfillmentStatus,
-    includeUnpaid: filters.includeUnpaid || undefined, page, size,
+    includeUnpaid: filters.includeUnpaid || undefined, seller: seller || undefined, page, size,
   });
 
   const update = (changes) => {
@@ -52,7 +56,7 @@ export default function AdminOrdersPage() {
     if (!('page' in changes)) next.delete('page');
     setParams(next, { replace: true });
   };
-  const filtered = Boolean(query || filters.paymentStatus || filters.fulfillmentStatus || filters.includeUnpaid);
+  const filtered = Boolean(query || filters.paymentStatus || filters.fulfillmentStatus || filters.includeUnpaid || seller);
   const [exporting, setExporting] = useState(false);
   const [toast, showToast] = useToast();
 
@@ -76,6 +80,12 @@ export default function AdminOrdersPage() {
         <TextField select label="Fulfilment" value={filters.fulfillmentStatus} onChange={(e) => update({ fulfillmentStatus: e.target.value })} sx={{ width: 190 }}>
           <MenuItem value="">Any</MenuItem>
           {FULFILLMENT_STATUSES.map((s) => <MenuItem key={s} value={s}>{fulfillmentStatus(s).label}</MenuItem>)}
+        </TextField>
+        <TextField select label="Sold by" value={seller} onChange={(e) => update({ seller: e.target.value })} sx={{ width: 200 }}>
+          <MenuItem value="">Anyone</MenuItem>
+          <MenuItem value="store">The store</MenuItem>
+          <MenuItem value="shops">Marketplace shops</MenuItem>
+          {shopId && <MenuItem value={shopId}>{shop?.name ?? `Shop #${shopId}`}</MenuItem>}
         </TextField>
         <FormControlLabel control={<Checkbox checked={filters.includeUnpaid} onChange={(e) => update({ includeUnpaid: e.target.checked })} />}
           label="Include unpaid and failed checkouts" />
@@ -111,6 +121,9 @@ export default function AdminOrdersPage() {
                     <TableCell>
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>{o.customer}</Typography>
                       <Typography variant="body2" sx={{ color: 'text.secondary' }}>{o.email}</Typography>
+                      {o.sellers?.length > 0 && (
+                        <Typography variant="body2" sx={{ color: 'text.secondary' }}>From {o.sellers.join(', ')}</Typography>
+                      )}
                     </TableCell>
                     <TableCell align="right">{o.itemCount}</TableCell>
                     <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
