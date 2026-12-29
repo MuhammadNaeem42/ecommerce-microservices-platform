@@ -14,7 +14,7 @@ public final class NotificationDtos {
     private NotificationDtos() {
     }
 
-    public enum OrderEvent { PLACED, SHIPPED, CANCELLED }
+    public enum OrderEvent { PLACED, SHIPPED, DELIVERED, CANCELLED }
 
     /** key: the same key twice sends one email (callers retry until they hear back). */
     public record OrderEmailRequest(
@@ -47,7 +47,8 @@ public final class NotificationDtos {
             @Valid Address address,
             @Size(max = 100) String carrier,
             @Size(max = 100) String trackingNumber,
-            @Size(max = 500) String cancelReason) {
+            @Size(max = 500) String cancelReason,
+            Instant returnBy) {
     }
 
     /** option: the colour/size, e.g. "Black, M". */
@@ -100,6 +101,23 @@ public final class NotificationDtos {
     public record StockProduct(@NotNull Long productId, @NotBlank @Size(max = 255) String name,
                                @Size(max = 255) String brand, @Size(max = 60) String option,
                                @NotNull BigDecimal price, @Size(max = 3) String currency) {
+    }
+
+    /**
+     * Items that just dropped to the low-stock threshold or below, for the store's staff. alreadyLow: how many other
+     * items were low before (and were mentioned in an earlier email).
+     */
+    public record LowStockEmailRequest(
+            @NotBlank @Size(max = 120) String key,
+            @NotBlank @Email @Size(max = 254) String to,
+            @Min(0) int threshold,
+            @NotEmpty @Size(max = 200) List<@Valid @NotNull LowStockItem> items,
+            @Min(0) int alreadyLow) {
+    }
+
+    /** option: the colour/size, e.g. "Black, M"; empty for a product sold as one item. */
+    public record LowStockItem(@NotNull Long productId, @NotBlank @Size(max = 255) String name,
+                               @Size(max = 60) String option, @Min(0) int stock) {
     }
 
     /** token: the secret from the reset link; it is only put in the email, never shown to admins. */

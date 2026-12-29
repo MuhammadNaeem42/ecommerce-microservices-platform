@@ -30,7 +30,6 @@ import { PageHeader, StatTile } from './common';
 
 const RANGES = [7, 30, 90];
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-const LOW_STOCK = 5;
 const compactMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
 const dayLabel = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' });
 const dayLabelLong = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -46,7 +45,7 @@ function SetupChecklist() {
   const { data: departments } = useGetTaxonomyQuery('departments');
   const { data: categories } = useGetTaxonomyQuery('categories');
   const { data: brands } = useGetTaxonomyQuery('brands');
-  const { data: inventory } = useGetInventoryQuery(LOW_STOCK);
+  const { data: inventory } = useGetInventoryQuery();
   const { data: banners } = useGetBannersQuery();
   const { data: payment } = useGetPaymentConfigQuery();
   if (!departments || !categories || !brands || !inventory || !banners || !payment) return null;
@@ -209,7 +208,7 @@ function Sales() {
 }
 
 function NeedsAttention() {
-  const { data: inventory } = useGetInventoryQuery(LOW_STOCK);
+  const { data: inventory } = useGetInventoryQuery();
   const { data: stats } = useGetSalesStatsQuery({ days: 30, timeZone: TIME_ZONE });
   const { data: users } = useGetUserStatsQuery();
   const { data: payment } = useGetPaymentConfigQuery();
@@ -225,7 +224,7 @@ function NeedsAttention() {
             note={stats ? `${stats.cashDueOrders} cash on delivery ${stats.cashDueOrders === 1 ? 'order' : 'orders'}` : undefined}
             component={RouterLink} to="/admin/orders?paymentStatus=CASH_DUE" />
         )}
-        <StatTile label={`Low stock (${LOW_STOCK} or fewer)`} value={inventory?.lowStock} note={inventory ? `${inventory.outOfStock} sold out` : undefined}
+        <StatTile label={inventory ? `Low stock (${inventory.lowStockThreshold} or fewer)` : 'Low stock'} value={inventory?.lowStock} note={inventory ? `${inventory.outOfStock} sold out` : undefined}
           component={RouterLink} to="/admin/products?status=low" />
         <StatTile label="Products for sale" value={inventory?.active} note={inventory ? `${inventory.products - inventory.active} hidden` : undefined}
           component={RouterLink} to="/admin/products?status=active" />
@@ -237,18 +236,25 @@ function NeedsAttention() {
 }
 
 function LowStock() {
-  const { data: inventory } = useGetInventoryQuery(LOW_STOCK);
-  const rows = inventory?.lowStockProducts ?? [];
+  const { data: inventory } = useGetInventoryQuery();
+  const rows = inventory?.lowStockItems ?? [];
   return (
     <Paper variant="outlined" sx={{ p: 2.5 }}>
       <Typography variant="h4" component="h3" sx={{ mb: 1.5 }}>Running low</Typography>
-      {rows.length === 0 ? <Typography sx={{ color: 'text.secondary' }}>Every product has more than {LOW_STOCK} in stock.</Typography> : (
+      {rows.length === 0 ? (
+        <Typography sx={{ color: 'text.secondary' }}>
+          {inventory ? `Every product and size has more than ${inventory.lowStockThreshold} in stock.` : ''}
+        </Typography>
+      ) : (
         <Table size="small">
           <TableHead><TableRow><TableCell>Product</TableCell><TableCell align="right">In stock</TableCell></TableRow></TableHead>
           <TableBody>
             {rows.map((p) => (
-              <TableRow key={p.id}>
-                <TableCell><Link component={RouterLink} to={`/admin/products/${p.id}`} color="inherit" underline="hover">{p.name}</Link></TableCell>
+              <TableRow key={`${p.productId}-${p.option ?? ''}`}>
+                <TableCell>
+                  <Link component={RouterLink} to={`/admin/products/${p.productId}`} color="inherit" underline="hover">{p.name}</Link>
+                  {p.option && <Typography component="span" variant="body2" sx={{ color: 'text.secondary' }}>, {p.option}</Typography>}
+                </TableCell>
                 <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums', fontWeight: 700, color: p.stock === 0 ? 'error.main' : 'warning.main' }}>
                   {p.stock === 0 ? 'Sold out' : p.stock}
                 </TableCell>

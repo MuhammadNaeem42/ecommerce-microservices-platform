@@ -121,8 +121,14 @@ public class CustomerOrder {
      */
     @Column(length = 40)
     private String emailed;
+    /**
+     * True for orders placed since the "delivered" email exists; null for older ones, which never get it, so an old
+     * order touched later (a refund, say) does not announce a delivery from weeks ago.
+     */
+    private Boolean deliveredEmail;
 
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @org.hibernate.annotations.BatchSize(size = 100) // lists and the export load items for many orders at once
     @OrderBy("id")
     private List<OrderItem> items = new ArrayList<>();
 
@@ -139,6 +145,9 @@ public class CustomerOrder {
         eventsPending = true;
         if (emailed == null) {
             emailed = "";
+        }
+        if (deliveredEmail == null) {
+            deliveredEmail = true;
         }
         if (fulfillmentStatus == null) {
             fulfillmentStatus = FulfillmentStatus.UNFULFILLED;
@@ -246,6 +255,7 @@ public class CustomerOrder {
     public String getPublishedRecoState() { return publishedRecoState; }
     public String getPublishedDiscountState() { return publishedDiscountState; }
     public String getEmailed() { return emailed; }
+    public boolean wantsDeliveredEmail() { return Boolean.TRUE.equals(deliveredEmail); }
     public void setPublishedDiscountState(String state) { this.publishedDiscountState = state; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

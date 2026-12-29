@@ -18,13 +18,16 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import SearchIcon from '@mui/icons-material/Search';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
+import FileDownloadOutlined from '@mui/icons-material/FileDownloadOutlined';
+import Button from '@mui/material/Button';
 import { useGetAdminOrdersQuery } from '../../api/paymentApi';
 import { errorMessage } from '../../api/api';
 import EmptyState from '../../components/EmptyState';
 import { FulfillmentChip, PaymentChip } from '../../components/StatusChip';
 import { dateTime, FULFILLMENT_STATUSES, fulfillmentStatus, money, PAYMENT_STATUSES, paymentStatus } from '../../utils/format';
 import { PageHeader } from './common';
-import { useDebounced } from './helpers';
+import { useDebounced, useToast } from './helpers';
+import ExportOrdersDialog from './ExportOrdersDialog';
 
 export default function AdminOrdersPage() {
   const navigate = useNavigate();
@@ -50,10 +53,18 @@ export default function AdminOrdersPage() {
     setParams(next, { replace: true });
   };
   const filtered = Boolean(query || filters.paymentStatus || filters.fulfillmentStatus || filters.includeUnpaid);
+  const [exporting, setExporting] = useState(false);
+  const [toast, showToast] = useToast();
 
   return (
     <>
-      <PageHeader title="Orders" description="Paid and cash on delivery orders, newest first. Open one to ship it, record its cash, refund it or cancel it." />
+      <PageHeader title="Orders" description="Paid and cash on delivery orders, newest first. Open one to ship it, record its cash, refund it or cancel it."
+        actions={<Button variant="outlined" startIcon={<FileDownloadOutlined />} onClick={() => setExporting(true)}>Export</Button>} />
+      {exporting && (
+        <ExportOrdersDialog open onClose={() => setExporting(false)} filters={{ ...filters, q: query }}
+          onDone={(message) => { setExporting(false); showToast(message); }} />
+      )}
+      {toast}
       <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField placeholder="Order number, name or email" value={q} onChange={(e) => { setQ(e.target.value); update({ q: e.target.value }); }}
           sx={{ flex: 1, minWidth: 220, maxWidth: 360 }}

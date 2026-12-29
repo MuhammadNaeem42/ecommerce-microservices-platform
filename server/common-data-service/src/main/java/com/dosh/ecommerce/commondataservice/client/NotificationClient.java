@@ -10,6 +10,7 @@ import org.springframework.web.client.RestClientException;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.List;
 
 /** Hands emails to notification-service, which keeps and sends them. */
 @Component
@@ -23,6 +24,14 @@ public class NotificationClient {
 
     /** key: the same key twice sends one email, so a retry after a lost answer is harmless. */
     public record BackInStockEmail(String key, String to, StockProduct product) {
+    }
+
+    /** option: the colour/size; null for a product sold as one item. */
+    public record LowStockItem(Long productId, String name, String option, int stock) {
+    }
+
+    /** For the store's staff: items that just dropped to the threshold or below. */
+    public record LowStockEmail(String key, String to, int threshold, List<LowStockItem> items, int alreadyLow) {
     }
 
     private final RestClient rest;
@@ -39,15 +48,23 @@ public class NotificationClient {
 
     /** True once notification-service has the email; false to try again later. */
     public boolean backInStock(BackInStockEmail email) {
+        return post("/internal/emails/back-in-stock", email.key(), email);
+    }
+
+    /** True once notification-service has the email; false to try again later. */
+    public boolean lowStock(LowStockEmail email) {
+        return post("/internal/emails/low-stock", email.key(), email);
+    }
+
+    private boolean post(String path, String key, Object email) {
         if (internalKey.isEmpty()) {
             return false;
         }
         try {
-            rest.post().uri("/internal/emails/back-in-stock").header("X-Internal-Api-Key", internalKey)
-                    .body(email).retrieve().toBodilessEntity();
+            rest.post().uri(path).header("X-Internal-Api-Key", internalKey).body(email).retrieve().toBodilessEntity();
             return true;
         } catch (RestClientException e) {
-            log.warn("Could not hand email {} to notification-service (will retry): {}", email.key(), e.getMessage());
+            log.warn("Could not hand email {} to notification-service (will retry): {}", key, e.getMessage());
             return false;
         }
     }

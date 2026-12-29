@@ -38,9 +38,13 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -51,6 +55,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -710,6 +715,89 @@ class PaymentFlowTest {
                 .andExpect(status().isOk());
         orderEvents.publishPending();
         verify(notifications, never()).orderEmail(argThat(e -> e != null && e.key().equals("order-" + cash + ":CANCELLED")));
+    }
+
+    @Test
+    void deliveredOrdersAreEmailedWithTheReturnDeadline() throws Exception {
+        String jane = token("jane", "USER");
+        String admin = token("boss", "ADMIN");
+        long cashDue = cashOrder(jane, "[{\"productId\":4,\"quantity\":1}]");
+        long paid = cashOrder(jane, "[{\"productId\":1,\"quantity\":1}]");
+        long old = cashOrder(token("bob", "USER"), "[{\"productId\":1,\"quantity\":1}]"); // jane may have 2 open cash orders
+        orderEvents.publishPending();
+        // an order placed before the delivered email existed never gets one
+        jdbc.update("update customer_order set delivered_email = null where id = ?", old);
+
+        // delivered straight away, cash not in yet: no shipping email, and no return date (returns open with the cash)
+        as(admin, patch("/admin/orders/" + cashDue + "/fulfillment").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"DELIVERED\"}")).andExpect(status().isOk());
+        // the courier brings the cash: paid and delivered in one step
+        as(admin, post("/admin/orders/" + paid + "/cash-received")).andExpect(status().isOk());
+        as(admin, post("/admin/orders/" + old + "/cash-received")).andExpect(status().isOk());
+        orderEvents.publishPending();
+
+        assertThat(orders.findById(cashDue).orElseThrow().getEmailed()).isEqualTo("PLACED,DELIVERED");
+        assertThat(orders.findById(paid).orElseThrow().getEmailed()).isEqualTo("PLACED,DELIVERED");
+        assertThat(orders.findById(old).orElseThrow().getEmailed()).isEqualTo("PLACED");
+        ArgumentCaptor<OrderEmail> sent = ArgumentCaptor.forClass(OrderEmail.class);
+        verify(notifications, atLeastOnce()).orderEmail(sent.capture());
+        Map<String, OrderEmail> byKey = new HashMap<>();
+        sent.getAllValues().forEach(e -> byKey.put(e.key(), e));
+        assertThat(byKey).doesNotContainKey("order-" + cashDue + ":SHIPPED").doesNotContainKey("order-" + old + ":DELIVERED");
+        assertThat(byKey.get("order-" + cashDue + ":DELIVERED").order().returnBy()).isNull();
+        Instant returnBy = byKey.get("order-" + paid + ":DELIVERED").order().returnBy();
+        Instant deliveredAt = orders.findById(paid).orElseThrow().getDeliveredAt();
+        assertThat(Duration.between(deliveredAt, returnBy)).isEqualTo(Duration.ofDays(30));
+
+        // nothing new: nothing sent again
+        orderEvents.publishPending();
+        assertThat(emailKeys().stream().filter(k -> k.equals("order-" + paid + ":DELIVERED")).count()).isEqualTo(1);
+    }
+
+    @Test
+    void adminsExportOrdersAndItemsAsCsv() throws Exception {
+        String jane = token("jane", "USER");
+        String admin = token("boss", "ADMIN");
+        long first = cashOrder(jane, "[{\"productId\":5,\"variantId\":51,\"quantity\":2},{\"productId\":4,\"quantity\":1}]");
+        long second = cashOrder(jane, "[{\"productId\":4,\"quantity\":1}]");
+        long unpaid = checkout(null, "[{\"productId\":1,\"quantity\":1}]", "STANDARD");
+        // text a spreadsheet would run as a formula, and commas, are made safe
+        jdbc.update("update customer_order set first_name = ?, city = ? where id = ?", "=HYPERLINK(\"http://x\")", "Austin, TX", second);
+
+        String csv = as(admin, get("/admin/orders/export").param("timeZone", "America/Chicago"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", containsString("text/csv")))
+                .andExpect(header().string("Content-Disposition", containsString("attachment; filename=\"orders.csv\"")))
+                .andExpect(header().string("X-Order-Count", "2"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<String> lines = List.of(csv.split("\r\n"));
+        assertThat(lines.getFirst()).startsWith("\uFEFFOrder,Placed,Payment status,Fulfilment,Payment method,Customer,Email,Account,Items,Subtotal");
+        assertThat(lines).hasSize(3); // the unpaid checkout is left out, as in the list
+        assertThat(lines.get(1)).startsWith(first + ",")
+                .contains(",Cash due,Unfulfilled,Cash on delivery,Jane Doe,jane@example.com,jane,3,55.00,,0.00,")
+                .contains(",2.50,57.50,0.00,57.50,USD,1 Main St,,");
+        assertThat(lines.get(2)).startsWith(second + ",").contains(",\"'=HYPERLINK(\"\"http://x\"\") Doe\",").contains(",\"Austin, TX\",");
+        assertThat(csv).doesNotContain(unpaid + ",");
+
+        // one row per item sold, for one day
+        String today = LocalDate.now(ZoneId.of("America/Chicago")).toString();
+        String items = as(admin, get("/admin/orders/export").param("kind", "ITEMS").param("from", today).param("to", today)
+                .param("timeZone", "America/Chicago"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", containsString("items-sold-from-" + today + "-to-" + today + ".csv")))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        List<String> itemLines = List.of(items.split("\r\n"));
+        assertThat(itemLines).hasSize(4);
+        assertThat(itemLines.get(1)).startsWith(first + ",").contains(",5,").contains(",\"Black, M\",2,20.00,40.00,USD");
+
+        String tomorrow = LocalDate.now(ZoneId.of("America/Chicago")).plusDays(1).toString();
+        assertThat(as(admin, get("/admin/orders/export").param("from", tomorrow).param("timeZone", "America/Chicago"))
+                .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8).split("\r\n")).hasSize(1);
+        as(admin, get("/admin/orders/export").param("from", tomorrow).param("to", today)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("The start date is after the end date."));
+        as(admin, get("/admin/orders/export").param("timeZone", "Mars/Base")).andExpect(status().isBadRequest());
+        as(admin, get("/admin/orders/export").param("kind", "everything")).andExpect(status().isBadRequest());
+        as(jane, get("/admin/orders/export")).andExpect(status().isForbidden());
     }
 
     private static String order(String items, String shipping, String code) {

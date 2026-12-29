@@ -34,10 +34,14 @@ public class AdminCatalogService {
     private final CatalogCache cache;
     private final StockAlertRepository alerts;
 
+    private final LowStockAlerts lowStock;
+
     public AdminCatalogService(ProductRepository products, DepartmentRepository departments,
                                CategoryRepository categories, BrandRepository brands, BannerRepository banners,
-                               ProductDeletions deletions, CatalogCache cache, StockAlertRepository alerts) {
+                               ProductDeletions deletions, CatalogCache cache, StockAlertRepository alerts,
+                               LowStockAlerts lowStock) {
         this.alerts = alerts;
+        this.lowStock = lowStock;
         this.products = products;
         this.departments = departments;
         this.categories = categories;
@@ -162,13 +166,15 @@ public class AdminCatalogService {
         });
     }
 
+    /** requested: the low-stock threshold to use; null for the one the store's alerts use (LOW_STOCK_THRESHOLD). */
     @Transactional(readOnly = true)
-    public InventorySummary inventory(int threshold) {
-        List<AdminProductRow> low = products.findByActiveTrueAndStockLessThanEqualOrderByStockAscNameAsc(threshold,
-                PageRequest.of(0, 10)).stream().map(AdminCatalogService::row).toList();
+    public InventorySummary inventory(Integer requested) {
+        int threshold = requested == null ? lowStock.threshold() : Math.max(0, Math.min(requested, 1000));
+        List<LowStockAlerts.LowItem> low = lowStock.lowItems(threshold);
+        List<LowStockRow> lowest = low.stream().limit(10)
+                .map(i -> new LowStockRow(i.productId(), i.name(), i.option(), i.stock())).toList();
         return new InventorySummary(products.count(), products.countByActiveTrue(),
-                products.countByActiveTrueAndStock(0), products.countByActiveTrueAndStockLessThanEqual(threshold),
-                threshold, low);
+                products.countByActiveTrueAndStock(0), low.size(), threshold, lowest);
     }
 
     // ---- banners ----

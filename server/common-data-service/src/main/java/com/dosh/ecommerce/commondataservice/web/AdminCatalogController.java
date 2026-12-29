@@ -86,8 +86,8 @@ public class AdminCatalogController {
     }
 
     @GetMapping("/inventory")
-    public InventorySummary inventory(@RequestParam(defaultValue = "5") int lowStockThreshold) {
-        return admin.inventory(Math.max(0, Math.min(lowStockThreshold, 1000)));
+    public InventorySummary inventory(@RequestParam(required = false) Integer lowStockThreshold) {
+        return admin.inventory(lowStockThreshold);
     }
 
     // home page banners

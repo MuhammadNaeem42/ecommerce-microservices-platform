@@ -186,6 +186,48 @@ class NotificationApiTest {
     }
 
     @Test
+    void customersHearWhenOrdersArriveAndStaffWhenStockRunsLow() throws Exception {
+        internal("/internal/emails/order", orderEmail("order-12:DELIVERED", "DELIVERED", ",\"returnBy\":\"2027-01-28T05:00:00Z\""))
+                .andExpect(status().isAccepted());
+        EmailMessage delivered = emails.findByDedupeKey("order-12:DELIVERED").orElseThrow();
+        assertThat(delivered.getKind()).isEqualTo(EmailKind.ORDER_DELIVERED);
+        assertThat(delivered.getSubject()).isEqualTo("Your order #12 has arrived");
+        // the date is the store's (UTC in tests)
+        assertThat(delivered.getTextBody()).contains("Your order has been delivered.",
+                "You can ask to return items from your order page until January 28, 2027.", "a review on the product's page",
+                "Delivered to:", "See your order: https://shop.example.test/orders/12");
+        // a guest: no returns or reviews (both need an account)
+        internal("/internal/emails/order", orderEmail("order-13:DELIVERED", "DELIVERED", "").replace("\"signedIn\":true", "\"signedIn\":false"))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("order-13:DELIVERED").orElseThrow().getTextBody())
+                .doesNotContain("return items", "review").contains("Track your order");
+
+        internal("/internal/emails/low-stock", """
+                {"key":"low-stock-ab12","to":"Owner@Example.com","threshold":5,"alreadyLow":2,
+                 "items":[{"productId":7,"name":"Linen <dress>","option":"Black, M","stock":0},
+                          {"productId":9,"name":"Canvas tote","option":null,"stock":3}]}""").andExpect(status().isAccepted());
+        EmailMessage low = emails.findByDedupeKey("low-stock-ab12").orElseThrow();
+        assertThat(low.getKind()).isEqualTo(EmailKind.LOW_STOCK);
+        assertThat(low.getRecipient()).isEqualTo("owner@example.com");
+        assertThat(low.getReference()).isNull(); // two products
+        assertThat(low.getSubject()).isEqualTo("2 items are running low");
+        assertThat(low.getTextBody()).contains("These items are down to 5 or fewer:",
+                "Linen <dress> (Black, M): Sold out", "https://shop.example.test/admin/products/7",
+                "Canvas tote: 3 left", "2 other items were already low", "LOW_STOCK_EMAILS");
+        assertThat(low.getHtmlBody()).contains("Linen &lt;dress&gt;").doesNotContain("<dress>");
+
+        internal("/internal/emails/low-stock", """
+                {"key":"low-stock-cd34","to":"owner@example.com","threshold":5,"alreadyLow":0,
+                 "items":[{"productId":9,"name":"Canvas tote","stock":1}]}""").andExpect(status().isAccepted());
+        EmailMessage one = emails.findByDedupeKey("low-stock-cd34").orElseThrow();
+        assertThat(one.getSubject()).isEqualTo("Running low: Canvas tote");
+        assertThat(one.getReference()).isEqualTo("product-9");
+        internal("/internal/emails/low-stock", """
+                {"key":"low-stock-ef56","to":"owner@example.com","threshold":5,"alreadyLow":0,"items":[]}""")
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void failedSendsAreRetriedLaterAndCanBeResentByAnAdmin() throws Exception {
         internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", "")).andExpect(status().isAccepted());
         doThrow(new IllegalStateException("Connection refused")).when(transport).send(any());

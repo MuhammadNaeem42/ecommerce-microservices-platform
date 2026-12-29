@@ -9,6 +9,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.Duration;
 import java.util.List;
 
@@ -25,7 +26,7 @@ public class NotificationClient {
                                List<Item> items, BigDecimal subtotal, String discountCode, BigDecimal discount,
                                String deliveryType, BigDecimal deliveryCharge, BigDecimal paymentFee, BigDecimal total,
                                BigDecimal refunded, String currency, Address address, String carrier,
-                               String trackingNumber, String cancelReason) {
+                               String trackingNumber, String cancelReason, Instant returnBy) {
     }
 
     public record Item(String name, String brand, String option, int quantity, BigDecimal unitPrice,

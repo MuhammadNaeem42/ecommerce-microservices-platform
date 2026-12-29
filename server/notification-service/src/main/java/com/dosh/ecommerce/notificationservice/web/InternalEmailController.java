@@ -35,6 +35,12 @@ public class InternalEmailController {
         return outbox.queueBackInStock(request);
     }
 
+    @PostMapping("/low-stock")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public EmailQueued lowStock(@Valid @RequestBody LowStockEmailRequest request) {
+        return outbox.queueLowStock(request);
+    }
+
     @PostMapping("/password-reset")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public EmailQueued passwordReset(@Valid @RequestBody PasswordResetEmailRequest request) {

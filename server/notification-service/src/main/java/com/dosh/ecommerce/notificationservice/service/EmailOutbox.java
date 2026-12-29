@@ -51,6 +51,7 @@ public class EmailOutbox {
         EmailKind kind = switch (r.event()) {
             case PLACED -> EmailKind.ORDER_PLACED;
             case SHIPPED -> EmailKind.ORDER_SHIPPED;
+            case DELIVERED -> EmailKind.ORDER_DELIVERED;
             case CANCELLED -> EmailKind.ORDER_CANCELLED;
         };
         return queue(r.key(), () -> new EmailMessage(r.key(), kind, normalize(r.to()), templates.order(r.event(), r.order()),
@@ -70,6 +71,12 @@ public class EmailOutbox {
     public EmailQueued queueBackInStock(BackInStockEmailRequest r) {
         return queue(r.key(), () -> new EmailMessage(r.key(), EmailKind.BACK_IN_STOCK, normalize(r.to()),
                 templates.backInStock(r.product()), "product-" + r.product().productId(), false, null));
+    }
+
+    public EmailQueued queueLowStock(LowStockEmailRequest r) {
+        String reference = r.items().size() == 1 ? "product-" + r.items().getFirst().productId() : null;
+        return queue(r.key(), () -> new EmailMessage(r.key(), EmailKind.LOW_STOCK, normalize(r.to()),
+                templates.lowStock(r.threshold(), r.items(), r.alreadyLow()), reference, false, null));
     }
 
     public EmailQueued queuePasswordReset(PasswordResetEmailRequest r) {

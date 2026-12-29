@@ -41,6 +41,15 @@ public class AdminOrderService {
 
     public PageResponse<OrderRow> list(String q, PaymentStatus payment, FulfillmentStatus fulfillment,
                                        boolean includeUnpaid, int page, int size) {
+        Page<CustomerOrder> result = orders.findAll(filter(q, payment, fulfillment, includeUnpaid), PageRequest.of(Math.max(page, 0),
+                Math.min(Math.max(size, 1), 100), Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))));
+        return new PageResponse<>(result.getContent().stream().map(OrderViews::row).toList(),
+                result.getTotalElements(), result.getNumber(), result.getSize());
+    }
+
+    /** The orders the admin list shows for these filters (the export uses the same). */
+    static Specification<CustomerOrder> filter(String q, PaymentStatus payment, FulfillmentStatus fulfillment,
+                                               boolean includeUnpaid) {
         Specification<CustomerOrder> spec = (root, cq, cb) -> cb.conjunction();
         if (payment != null) {
             spec = spec.and((root, cq, cb) -> cb.equal(root.get("paymentStatus"), payment));
@@ -65,10 +74,7 @@ public class AdminOrderService {
                         cb.like(cb.lower(root.get("username")), like, '\\')));
             }
         }
-        Page<CustomerOrder> result = orders.findAll(spec, PageRequest.of(Math.max(page, 0),
-                Math.min(Math.max(size, 1), 100), Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))));
-        return new PageResponse<>(result.getContent().stream().map(OrderViews::row).toList(),
-                result.getTotalElements(), result.getNumber(), result.getSize());
+        return spec;
     }
 
     public OrderView get(Long id) {

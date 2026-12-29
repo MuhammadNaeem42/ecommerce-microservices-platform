@@ -121,7 +121,7 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
 ### Emails and forgotten passwords
 
 - Customers get an email when their order is confirmed (cash on delivery orders when placed, card orders once
-  paid), when it ships (with the carrier and tracking number, if the admin entered them), when it is cancelled
+  paid), when it ships (with the carrier and tracking number, if the admin entered them), when it arrives, when it is cancelled
   (with the refund, if any), and when a return is approved, rejected or refunded. Orders placed before this
   version are not emailed.
 - **Forgot password?** on the sign-in page emails a link to choose a new password. A link works once, for 30
@@ -182,6 +182,23 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   one row per line, headings first, values separated by commas or pasted from a spreadsheet, with a live
   preview (up to 30 sizes and 8 columns). Products in that category show a **Size guide** link next to their
   sizes.
+
+### Store operations
+
+- **Delivered email**: when an order is marked delivered (or its cash is recorded), the customer is told it has
+  arrived. For orders with an account it gives the last day to ask for a return (dates in `STORE_TIME_ZONE`) and
+  points to reviews. Orders placed before this version don't get it, so a later refund never announces an old
+  delivery.
+- **Low-stock emails**: every 15 minutes the catalog looks for products, and sizes or colours of products, on
+  sale with `LOW_STOCK_THRESHOLD` (default 5) or fewer left, and sends one email listing what newly dropped to
+  `LOW_STOCK_EMAILS` (the admins in `ADMIN_EMAILS` unless set). An item is mentioned again only after it has been
+  restocked above the threshold and drops again. The dashboard's **Running low** list uses the same threshold and
+  shows sizes, not just product totals.
+- **Export**: **Admin → Orders → Export** downloads a CSV file (opens in Excel, Numbers or Google Sheets) of the
+  orders placed between two days, with the page's filters: one row per order (totals, refunds, delivery address,
+  tracking, dates) or one row per item sold (for sales by product). Times are in the admin's time zone, amounts
+  are plain numbers, and text that a spreadsheet could run as a formula is made safe. The file holds customers'
+  addresses and phone numbers, so keep it private.
 
 ### Saved items, reviews and discount codes
 
@@ -244,6 +261,9 @@ can make other users admins. The dashboard lists what is left to set up before t
 | `STRIPE_WEBHOOK_SECRET` (optional) | Signing secret of a webhook endpoint at `<PUBLIC_URL>/api/payment/payment/webhook`, or the value printed by `stripe listen --forward-to localhost:3000/api/payment/payment/webhook` |
 | `COD_ENABLED`, `COD_FEE`, `COD_MAX_ORDER_TOTAL`, `COD_MAX_OPEN_ORDERS` | Cash on delivery: on/off (default on), fee per order (default 0), largest order total (0 = no limit), unpaid cash orders per account (default 3) |
 | `RETURN_WINDOW_DAYS` | Days after delivery that customers can ask for a return (default 30) |
+| `LOW_STOCK_EMAILS` | Comma-separated emails told when stock runs low (default: `ADMIN_EMAILS`) |
+| `LOW_STOCK_THRESHOLD` | How many left counts as low, for those emails and the dashboard (default 5) |
+| `STORE_TIME_ZONE` | Time zone for dates in emails, for example `America/New_York` (default UTC) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_AUTH`, `SMTP_STARTTLS` (optional) | Your mail provider's SMTP server, for example port 587 with `SMTP_AUTH=true` and `SMTP_STARTTLS=true`. Left empty, emails go to the Mailpit test mailbox. |
 | `MAIL_FROM` | Sender address of customer emails; your mail provider must allow it |
 | `MAILPIT_PORT` | Port of the Mailpit test mailbox, opened on this computer only (default 8025) |
@@ -294,7 +314,8 @@ bag's stock and price syncing, stock per size and colour, safe redirects after s
 (single use, expiry, no hint whether an email has an account), changing a password and voiding older reset links,
 the address book and its one default, saved addresses at checkout, order emails and their retries, guest order
 tracking (only with the right email, never the address), back-in-stock emails (once per sign-up, per size), size
-guides, returns (the
+guides, delivered emails (only for new orders), low-stock emails (once per drop, retried safely), the CSV export
+(columns, date range, formula-safe text), returns (the
 window, quantities, approval, refunds that are never sent twice, restocking only what the order took), verified-buyer
 reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
 events, ratings, product deletions).
@@ -326,6 +347,7 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `POST /api/payment/orders/{id}/cancel`, `GET|POST /orders/{id}/returns`, `POST /orders/{id}/returns/{returnId}/withdraw`;
   admin: `GET /api/payment/admin/orders`, `GET /admin/orders/{id}`, `PATCH /admin/orders/{id}/fulfillment`,
   `POST /admin/orders/{id}/refunds`, `POST /admin/orders/{id}/cancel`, `POST /admin/orders/{id}/cash-received`,
+  `GET /admin/orders/export` (the list's filters, `kind` ORDERS or ITEMS, `from`, `to`, `timeZone`; CSV),
   `GET /admin/stats`, `GET /admin/returns` (`status`, `orderId`, `q`), `GET /admin/returns/counts`,
   `GET /admin/returns/{id}`, `POST /admin/returns/{id}/approve|reject|refund`
 - **Seller** `POST /api/seller/sellers`, `GET /sellers/me`, `GET|PUT /sellers/{id}`, `GET|POST /sellers/{id}/reviews`,

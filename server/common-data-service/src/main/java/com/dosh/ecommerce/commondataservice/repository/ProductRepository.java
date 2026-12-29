@@ -55,10 +55,9 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
     long countByActiveTrueAndStock(int stock);
 
-    @EntityGraph(attributePaths = {"brand"})
-    List<Product> findByActiveTrueAndStockLessThanEqualOrderByStockAscNameAsc(int threshold, Pageable pageable);
-
-    long countByActiveTrueAndStockLessThanEqual(int threshold);
+    /** Products sold as one item (no colours or sizes) that are on sale and down to the threshold or below. */
+    @Query("select p from Product p where p.active = true and p.stock <= :threshold and p.variants is empty")
+    List<Product> findLowWithoutVariants(@Param("threshold") int threshold);
 
     /** Takes stock only when enough is left; returns 0 otherwise. Safe under concurrent checkouts. */
     @Modifying(clearAutomatically = true, flushAutomatically = true)

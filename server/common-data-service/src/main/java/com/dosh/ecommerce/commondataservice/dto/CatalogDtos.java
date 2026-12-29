@@ -209,8 +209,16 @@ public final class CatalogDtos {
     public record UploadResponse(String url) {
     }
 
+    /**
+     * lowStock: products sold as one item, and sizes/colours, down to the threshold or below (what runs out is a size,
+     * not the product's total); lowStockItems: the lowest of them. outOfStock: products with nothing left at all.
+     */
     public record InventorySummary(long products, long active, long outOfStock, long lowStock, int lowStockThreshold,
-                                   List<AdminProductRow> lowStockProducts) {
+                                   List<LowStockRow> lowStockItems) {
+    }
+
+    /** option: the colour/size; null for a product sold as one item. */
+    public record LowStockRow(Long productId, String name, String option, int stock) {
     }
 
     // ---- internal (payment-service) ----
