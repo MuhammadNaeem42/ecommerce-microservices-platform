@@ -6,5 +6,6 @@ public enum EmailKind {
     /** Marketplace shops: a new application (to the store's admins), then the decisions (to the seller). */
     SELLER_APPLIED, SELLER_APPROVED, SELLER_REJECTED, SELLER_SUSPENDED, SELLER_REINSTATED,
     /** Orders split between sellers: to the customer about one package, and to a seller about their part. */
-    ORDER_PACKAGE_SHIPPED, ORDER_PACKAGE_REJECTED, SELLER_NEW_ORDER, SELLER_ORDER_CANCELLED
+    ORDER_PACKAGE_SHIPPED, ORDER_PACKAGE_REJECTED, SELLER_NEW_ORDER, SELLER_ORDER_CANCELLED,
+    PAYOUT_REQUESTED, PAYOUT_PAID, PAYOUT_REJECTED
 }

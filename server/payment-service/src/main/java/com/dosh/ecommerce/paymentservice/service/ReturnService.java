@@ -107,6 +107,7 @@ public class ReturnService {
         });
         OrderReturn saved = returns.save(new OrderReturn(order, username, request.reason(), blankToNull(request.note()),
                 wanted.entrySet().stream().map(e -> new OrderReturn.Line(e.getKey(), e.getValue())).toList()));
+        sellersToHear(order);
         log.info("Return {} requested for order {}", saved.getId(), orderId);
         return view(saved, order);
     }
@@ -121,6 +122,7 @@ public class ReturnService {
             throw new ApiException(HttpStatus.CONFLICT, "This return can no longer be withdrawn.");
         }
         r.setStatus(ReturnStatus.WITHDRAWN);
+        sellersToHear(r.getOrder());
         return view(r, r.getOrder());
     }
 
@@ -163,6 +165,7 @@ public class ReturnService {
             throw new ApiException(HttpStatus.CONFLICT, "Only a new request can be approved; this one is " + label(r) + ".");
         }
         r.decide(ReturnStatus.APPROVED, blankToNull(note), actor);
+        sellersToHear(r.getOrder());
         return detail(id);
     }
 
@@ -173,6 +176,7 @@ public class ReturnService {
             throw new ApiException(HttpStatus.CONFLICT, "This return is " + label(r) + " and can no longer be rejected.");
         }
         r.decide(ReturnStatus.REJECTED, note.trim(), actor);
+        sellersToHear(r.getOrder());
         return detail(id);
     }
 
@@ -219,7 +223,11 @@ public class ReturnService {
             }
         }
         long paid = refunded;
-        tx.executeWithoutResult(status -> find(id).markRefunded(paid, restock, actor));
+        tx.executeWithoutResult(status -> {
+            OrderReturn r = find(id);
+            r.markRefunded(paid, restock, actor);
+            sellersToHear(r.getOrder());
+        });
         log.info("Return {} refunded {} by {}", id, fromCents(paid), actor);
         if (restock) {
             restock(id);
@@ -394,5 +402,15 @@ public class ReturnService {
 
     private static String blankToNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /**
+     * A return of a marketplace shop's items holds back the shop's earnings until it is over, and a refund comes off
+     * them: the order's outbox tells finance-service. Orders of the store's own products are left alone.
+     */
+    private static void sellersToHear(CustomerOrder order) {
+        if (order.getSubOrders().stream().anyMatch(s -> s.getSellerId() != null)) {
+            order.touch();
+        }
     }
 }

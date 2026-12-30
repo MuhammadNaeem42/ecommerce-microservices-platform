@@ -1,6 +1,7 @@
 package com.dosh.ecommerce.paymentservice;
 
 import com.dosh.ecommerce.paymentservice.client.CatalogClient;
+import com.dosh.ecommerce.paymentservice.client.CatalogClient.CatalogCategory;
 import com.dosh.ecommerce.paymentservice.client.CatalogClient.CatalogProduct;
 import com.dosh.ecommerce.paymentservice.client.CatalogClient.CatalogSeller;
 import com.dosh.ecommerce.paymentservice.client.CatalogClient.ReserveOutcome;
@@ -8,6 +9,8 @@ import com.dosh.ecommerce.paymentservice.client.CatalogClient.RestockOutcome;
 import com.dosh.ecommerce.paymentservice.client.CatalogClient.StockLine;
 import com.dosh.ecommerce.paymentservice.client.DiscountClient;
 import com.dosh.ecommerce.paymentservice.client.DiscountClient.Quote;
+import com.dosh.ecommerce.paymentservice.client.FinanceClient;
+import com.dosh.ecommerce.paymentservice.client.FinanceClient.PackageEarnings;
 import com.dosh.ecommerce.paymentservice.client.NotificationClient;
 import com.dosh.ecommerce.paymentservice.client.NotificationClient.OrderEmail;
 import com.dosh.ecommerce.paymentservice.client.NotificationClient.SellerOrderEmail;
@@ -85,6 +88,7 @@ class MarketplaceOrderTest {
     @MockitoBean private RecommendationClient recommendations;
     @MockitoBean private NotificationClient notifications;
     @MockitoBean private SellerClient sellers;
+    @MockitoBean private FinanceClient finance;
 
     private final String jane = token("jane", "USER");
     private final String noir = token("noir", "USER");
@@ -98,7 +102,8 @@ class MarketplaceOrderTest {
         orders.deleteAll();
         when(catalog.lookup(anyCollection())).thenReturn(Map.of(
                 1L, new CatalogProduct(1L, "Linen Dress", new BigDecimal("40.00"), "/images/a.jpg", "Acme", 9, true),
-                2L, new CatalogProduct(2L, "Pour-over Kettle", new BigDecimal("30.00"), null, "Noir", 9, true, List.of(), NOIR),
+                2L, new CatalogProduct(2L, "Pour-over Kettle", new BigDecimal("30.00"), null, "Noir", 9, true, List.of(), NOIR,
+                        new CatalogCategory(31L, "Kitchen")),
                 3L, new CatalogProduct(3L, "Beeswax Candle", new BigDecimal("12.00"), null, "Bee", 9, true, List.of(), BEE),
                 4L, new CatalogProduct(4L, "Coffee Beans", new BigDecimal("10.00"), null, "Noir", 9, true, List.of(), NOIR)));
         when(catalog.reserve(anyString(), anyList())).thenReturn(ReserveOutcome.RESERVED);
@@ -108,6 +113,7 @@ class MarketplaceOrderTest {
         when(recommendations.orderWithdrawn(anyString())).thenReturn(true);
         when(notifications.orderEmail(any())).thenReturn(true);
         when(notifications.sellerOrderEmail(any())).thenReturn(true);
+        when(finance.packageEarnings(any())).thenReturn(true);
         when(discounts.confirm(anyString())).thenReturn(true);
         when(discounts.release(anyString())).thenReturn(true);
         when(sellers.byOwner("noir")).thenReturn(Optional.of(NOIR_SHOP));
@@ -353,6 +359,75 @@ class MarketplaceOrderTest {
         orderEvents.publishPending();
         verify(notifications).orderEmail(argThat(e -> e.key().equals("order-" + id + ":PACKAGE_SHIPPED:1")
                 && e.order().pkg().seller() == null));
+    }
+
+    @Test
+    void financeHearsWhatEachShopEarnedOnceItsPackageArrives() throws Exception {
+        // $10 premium delivery and the $2.50 cash fee are shared by value: 40 for the store, 30 for Noir
+        String placed = json(jane, post("/payment/cash-on-delivery"), order("""
+                [{"productId":1,"quantity":1},{"productId":2,"quantity":1}]""", null).replace("STANDARD", "PREMIUM"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long id = ((Number) JsonPath.read(placed, "$.orderId")).longValue();
+        assertThat(jdbc.queryForMap("select category_id, category_name from customer_order_item where order_id = ? and product_id = 2", id))
+                .containsEntry("CATEGORY_ID", 31L).containsEntry("CATEGORY_NAME", "Kitchen");
+        long noirs = packageId(as(jane, get("/orders/" + id)).andReturn().getResponse().getContentAsString(), 1);
+        orderEvents.publishPending();
+        verify(finance, never()).packageEarnings(any()); // nothing earned before it arrives
+
+        json(noir, post("/seller/orders/" + noirs + "/ship"), "{\"carrier\":\"TCS\"}").andExpect(status().isOk());
+        json(noir, post("/seller/orders/" + noirs + "/deliver"), "{}").andExpect(status().isOk());
+        when(finance.packageEarnings(any())).thenReturn(false, true); // finance-service down once: asked again
+        orderEvents.publishPending();
+        assertThat(orders.findById(id).orElseThrow().isEventsPending()).isTrue();
+        orderEvents.publishPending();
+        ArgumentCaptor<PackageEarnings> sent = ArgumentCaptor.forClass(PackageEarnings.class);
+        verify(finance, times(2)).packageEarnings(sent.capture());
+        PackageEarnings e = sent.getValue();
+        assertThat(e.subOrderId()).isEqualTo(noirs);
+        assertThat(e.reference()).isEqualTo(id + "-2");
+        assertThat(e.sellerId()).isEqualTo(7L);
+        assertThat(e.paymentMethod()).isEqualTo("CASH_ON_DELIVERY");
+        assertThat(e.itemsCents()).isEqualTo(3000);
+        assertThat(e.deliveryCents()).isEqualTo(536); // 30/70 of 12.50, the odd cent to the larger remainder
+        assertThat(e.cashCollectedCents()).isEqualTo(3536); // what Noir's courier took
+        assertThat(e.held()).isFalse();
+        assertThat(e.settlesAt()).isEqualTo(e.deliveredAt().plus(java.time.Duration.ofDays(30)));
+        assertThat(e.lines()).singleElement().satisfies(l -> {
+            assertThat(l.productName()).isEqualTo("Pour-over Kettle");
+            assertThat(l.categoryId()).isEqualTo(31L);
+            assertThat(l.categoryName()).isEqualTo("Kitchen");
+            assertThat(l.lineTotalCents()).isEqualTo(3000);
+        });
+
+        // the rest of the order going ahead changes nothing for Noir: not sent again
+        json(admin, post("/admin/orders/" + id + "/cash-received"), "{}").andExpect(status().isOk());
+        orderEvents.publishPending();
+        verify(finance, times(2)).packageEarnings(any());
+
+        // a return of Noir's kettle holds its earnings; once refunded, the refund comes off
+        String returnable = as(jane, get("/orders/" + id + "/returns")).andReturn().getResponse().getContentAsString();
+        long kettle = ((Number) JsonPath.<List<Object>>read(returnable, "$.items[?(@.productName=='Pour-over Kettle')].orderItemId").getFirst()).longValue();
+        String created = json(jane, post("/orders/" + id + "/returns"),
+                "{\"items\":[{\"orderItemId\":%d,\"quantity\":1}],\"reason\":\"DAMAGED\"}".formatted(kettle))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long returnId = ((Number) JsonPath.read(created, "$.id")).longValue();
+        orderEvents.publishPending();
+        verify(finance, times(3)).packageEarnings(sent.capture());
+        assertThat(sent.getValue().held()).isTrue();
+
+        json(admin, post("/admin/returns/" + returnId + "/refund"), "{\"amount\":30.00,\"restock\":false}").andExpect(status().isOk());
+        orderEvents.publishPending();
+        verify(finance, times(4)).packageEarnings(sent.capture());
+        PackageEarnings refunded = sent.getValue();
+        assertThat(refunded.held()).isFalse();
+        assertThat(refunded.refunds()).singleElement().satisfies(r -> {
+            assertThat(r.returnId()).isEqualTo(returnId);
+            assertThat(r.amountCents()).isEqualTo(3000);
+            assertThat(r.lines()).singleElement().satisfies(l -> assertThat(l.orderItemId()).isEqualTo(kettle));
+        });
+
+        // the store's own package is never sent
+        assertThat(sent.getAllValues()).allSatisfy(x -> assertThat(x.sellerId()).isEqualTo(7L));
     }
 
     @Test

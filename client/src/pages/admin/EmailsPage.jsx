@@ -48,6 +48,9 @@ const KIND = {
   ORDER_PACKAGE_REJECTED: 'Package rejected',
   SELLER_NEW_ORDER: 'New order (seller)',
   SELLER_ORDER_CANCELLED: 'Order cancelled (seller)',
+  PAYOUT_REQUESTED: 'Payout request (staff)',
+  PAYOUT_PAID: 'Payout paid (seller)',
+  PAYOUT_REJECTED: 'Payout rejected (seller)',
 };
 const STATUS = {
   PENDING: { label: 'Waiting', color: 'default' },

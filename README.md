@@ -38,6 +38,7 @@ when an order is placed.
 | `notification-service` | 9150 | MySQL `notification_db` | Emails to customers (orders, returns, password reset links), sellers and staff, with retries and an admin log |
 | `search-suggestion-service` | 10000 | in memory | Type-ahead suggestions, rebuilt from the catalog every 10 seconds |
 | `seller-account-service` | 7500 | MySQL `seller_db` | Marketplace shops: applications, approval and suspension, shop pages |
+| `finance-service` | 9160 | MySQL `finance_db` | Marketplace money: commission rates, each shop's balance (a ledger), bank details, payouts and statements |
 
 **Each service owns its data.** Every service has its own database and its own MySQL user, which can reach
 that database only (one MySQL server runs them all; `db-init` creates the databases and users on start).
@@ -60,6 +61,10 @@ How they work together:
   products to match), and the emails about applications and decisions, sent and retried until they arrive.
 - **Orders → sellers**: which shop a signed-in seller owns, and each shop's status and contact email, for a
   seller's own orders and the emails about them.
+- **Orders → finance**: what each shop earned from each of its packages: the items and their categories, the
+  delivery charge, the cash its courier collected, refunded returns and whether a return is still open. Sent
+  through the same outbox, again whenever the figures change; finance-service posts only the difference.
+- **Finance → sellers, notifications**: who runs a shop and where to email it; emails about payouts.
 
 A service that is down never loses an update: ratings, product deletions and order events are kept and sent
 again until they arrive. Admin is a role, not a service: each service checks the `ADMIN` role in the token
@@ -240,10 +245,36 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   page and tracking show each package with who sends it.
 - **Admins** see every package of an order in **Admin → Orders**, can move any of them along or reject one, and
   filter the list by shop (**Sold by**). A cash order is paid when the admins record the cash, as before.
-- **Not yet**: commission, seller balances and payouts come next. Low-stock emails cover the store's own products
-  only.
+- **Low-stock emails** cover the store's own products only.
 - **Upgrading orders**: on its first start, payment-service gives each existing order one package (the store's),
   at its current step, so older orders keep working.
+
+### Marketplace money
+
+- **Commission**: the store keeps a share of each item's price when a shop's package is delivered. Admins set a
+  standard rate (`COMMISSION_PERCENT` on the first start, then **Admin → Finance → Commission rates**), rates for
+  some categories and rates agreed with some shops: the shop's own rate wins, then the product's category, then
+  the standard rate. A change applies to orders placed from then on; every order keeps the rate in force when it
+  was placed.
+- **Each shop's balance** is a ledger that is only ever added to. For a delivered package the shop is credited
+  its items at its own prices (the store pays for discount codes) and its share of the delivery charge (it sends
+  the package itself), and charged the commission. Shops ship with their own couriers, so on a cash order the
+  courier keeps the cash and the shop's balance is charged with it: such a shop ends up owing the store its
+  commission, which comes off its next card sales or is settled with an adjustment. A refunded return charges the
+  shop the refund and gives the commission on it back. If the store moves a delivered package back, its entries
+  are reversed by new ones.
+- **On hold, then available**: a package's earnings can be paid out once the return window (`RETURN_WINDOW_DAYS`)
+  after delivery is over, and not while a return of its items is open.
+- **Payouts**: a shop adds its bank account (the number is stored encrypted with `FINANCE_DATA_KEY`) and asks for
+  part or all of what is available (at least `PAYOUT_MINIMUM`, one request at a time). The amount leaves its
+  balance at once. The admins are emailed, send the money by bank transfer and record it with the transfer's
+  reference in **Admin → Finance**, or reject it with a reason, which puts the money back. The shop is emailed
+  either way, and can cancel a request while it waits. Suspended shops see their balance but can't ask for payouts.
+- **Statements**: each shop's **Finance** page lists every movement (sales, commission, cash collected, refunds,
+  payouts, adjustments) with when it becomes available, and a statement per calendar month (in `STORE_TIME_ZONE`)
+  with opening and closing balances, also as a CSV file. Admins see the same for every shop, the commission the
+  store earned, what shops are owed and owe, and can add adjustments (credit or charge, with a reason the shop
+  sees).
 - **Upgrading**: the seller service no longer uses MongoDB. `docker compose up -d --remove-orphans` stops the old
   MongoDB container, and `docker volume ls` shows its `mongo-data` volume, which can be removed by hand.
 
@@ -300,7 +331,9 @@ can make other users admins. The dashboard lists what is left to set up before t
 | `WEB_PORT`, `PUBLIC_URL` | Port to serve on and the address people open |
 | `ADMIN_EMAILS` | Comma-separated emails that get admin rights; they are also emailed new seller applications |
 | `MYSQL_ROOT_PASSWORD`, `REDIS_PASSWORD` | Database admin credentials, used only inside the compose network |
-| `AUTH_DB_PASSWORD`, `CATALOG_DB_PASSWORD`, `ORDER_DB_PASSWORD`, `SELLER_DB_PASSWORD`, `REVIEW_DB_PASSWORD`, `WISHLIST_DB_PASSWORD`, `DISCOUNT_DB_PASSWORD`, `RECOMMENDATION_DB_PASSWORD`, `NOTIFICATION_DB_PASSWORD` | One per service's database user: `openssl rand -hex 24` each (letters, digits, `-` and `_` only) |
+| `AUTH_DB_PASSWORD`, `CATALOG_DB_PASSWORD`, `ORDER_DB_PASSWORD`, `SELLER_DB_PASSWORD`, `REVIEW_DB_PASSWORD`, `WISHLIST_DB_PASSWORD`, `DISCOUNT_DB_PASSWORD`, `RECOMMENDATION_DB_PASSWORD`, `NOTIFICATION_DB_PASSWORD`, `FINANCE_DB_PASSWORD` | One per service's database user: `openssl rand -hex 24` each (letters, digits, `-` and `_` only) |
+| `FINANCE_DATA_KEY` | Encrypts shops' bank account numbers: `openssl rand -base64 48`. Keep it and never change it (numbers saved with another key can't be read). Without it, shops can't add bank details or be paid out. |
+| `COMMISSION_PERCENT`, `PAYOUT_MINIMUM` | The standard commission on shops' sales (default 10, used on the first start; then set in Admin → Finance) and the smallest payout a shop can ask for (default 10) |
 | `JWT_SECRET` | Random string of 32+ characters: `openssl rand -base64 48` |
 | `JWT_EXPIRATION_HOURS` | How long a sign-in lasts (default 24) |
 | `INTERNAL_API_KEY` | Random string for service-to-service calls: `openssl rand -hex 24` |
@@ -366,7 +399,10 @@ guides, delivered emails (only for new orders), low-stock emails (once per drop,
 rejection with a reason, suspension that hides a shop's products and reinstatement that restores only what was on
 sale, sellers changing only their own products, emails retried with the same key), orders split into a package
 per seller (discount shares, cash per package, rejecting a package taking it off the bill or refunding it and
-restocking it once, the last one cancelling the order, sellers seeing only their own packages), returns (the
+restocking it once, the last one cancelling the order, sellers seeing only their own packages), marketplace money
+(commission by shop, category or standard rate at the rate of the order's day, card and cash packages, resends that
+change nothing, returns holding earnings, refunds and reversals, bank numbers encrypted at rest, payouts asked for,
+cancelled, rejected and paid with their emails, monthly statements and a formula-safe CSV), returns (the
 window, quantities, approval, refunds that are never sent twice, restocking only what the order took), verified-buyer
 reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
 events, ratings, product deletions).
@@ -411,6 +447,15 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
 - **Sellers** `GET /api/seller/shops/{shop}`; signed in: `GET|POST|PUT /api/seller/sellers/me` (your shop, apply
   or apply again, edit); admin: `GET /api/seller/admin/sellers` (`status`, `q`), `GET /admin/sellers/counts`,
   `GET /admin/sellers/{id}`, `POST /admin/sellers/{id}/approve|reject|suspend|reinstate`
+- **Finance** sellers (signed in, own shop only): `GET /api/finance/seller/finance` (balance and rates),
+  `GET /seller/finance/entries` (`type`), `GET /seller/finance/statement?month=` and `/statement.csv`,
+  `PUT /seller/finance/bank-account`, `GET|POST /seller/finance/payouts`, `POST /seller/finance/payouts/{id}/cancel`;
+  admin: `GET /api/finance/admin/finance/summary?days=`, `GET /admin/finance/sellers` (`q`),
+  `GET /admin/finance/sellers/{id}`, `/entries`, `/statement`, `/statement.csv`, `POST /admin/finance/sellers/{id}/adjustments`,
+  `GET /admin/finance/payouts` (`status`), `GET /admin/finance/payouts/counts`, `GET /admin/finance/payouts/{id}`,
+  `POST /admin/finance/payouts/{id}/paid|reject`, `GET /admin/finance/commission`,
+  `PUT /admin/finance/commission/standard`, `PUT|DELETE /admin/finance/commission/categories/{id}`,
+  `PUT|DELETE /admin/finance/commission/sellers/{id}`
 
 ## Contributing
 

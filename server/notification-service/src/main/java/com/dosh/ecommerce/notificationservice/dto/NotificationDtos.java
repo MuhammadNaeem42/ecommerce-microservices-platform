@@ -205,4 +205,22 @@ public final class NotificationDtos {
             @Size(max = 100) String city,
             @Size(max = 500) String note) {
     }
+
+    /** REQUESTED: to the store's admins, to pay it; PAID and REJECTED: to the shop. */
+    public enum PayoutEvent { REQUESTED, PAID, REJECTED }
+
+    /** About a shop's payout, from finance-service. accountLast4: the last characters of the bank account. */
+    public record PayoutEmailRequest(
+            @NotBlank @Size(max = 120) String key,
+            @NotBlank @Email @Size(max = 254) String to,
+            @NotNull PayoutEvent event,
+            @NotNull Long payoutId,
+            @Size(max = 60) String shopName,
+            @NotNull BigDecimal amount,
+            @Size(max = 3) String currency,
+            @Size(max = 100) String bankName,
+            @Size(max = 4) String accountLast4,
+            @Size(max = 100) String transferReference,
+            @Size(max = 500) String note) {
+    }
 }

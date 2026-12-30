@@ -44,6 +44,12 @@ public class OrderItem {
     @Column(length = 20)
     private String size;
 
+    /** The product's category when it was bought (null for older orders): marketplace commission can depend on it. */
+    private Long categoryId;
+
+    @Column(length = 100)
+    private String categoryName;
+
     public long getLineTotalCents() {
         return Math.multiplyExact(unitPriceCents, quantity);
     }
@@ -80,5 +86,13 @@ public class OrderItem {
     /** "Black, M", "M", "Black", or null for a product sold as one item. */
     public String getVariantLabel() {
         return color == null ? size : size == null ? color : color + ", " + size;
+    }
+
+    public Long getCategoryId() { return categoryId; }
+    public String getCategoryName() { return categoryName; }
+
+    public void setCategory(Long categoryId, String categoryName) {
+        this.categoryId = categoryId;
+        this.categoryName = categoryName;
     }
 }
