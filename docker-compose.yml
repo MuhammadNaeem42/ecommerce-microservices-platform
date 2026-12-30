@@ -67,6 +67,7 @@ services:
       DISCOUNT_DB_PASSWORD: ${DISCOUNT_DB_PASSWORD}
       RECOMMENDATION_DB_PASSWORD: ${RECOMMENDATION_DB_PASSWORD}
       NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD}
+      FINANCE_DB_PASSWORD: ${FINANCE_DB_PASSWORD}
 
   redis-cache:
     image: redis:8-alpine
@@ -148,6 +149,7 @@ services:
       RECOMMENDATION_SERVICE_URL: http://recommendation-service:9140
       NOTIFICATION_SERVICE_URL: http://notification-service:9150
       SELLER_SERVICE_URL: http://seller-account-service:7500
+      FINANCE_SERVICE_URL: http://finance-service:9160
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-${REACT_APP_STRIPE_PUBLISH_KEY:-}}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
@@ -277,6 +279,29 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
       ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
 
+  # Marketplace money: the store's commission, each shop's balance (a ledger), bank details and payouts.
+  # payment-service tells it what each shop's packages earned; the admins pay payouts and record them here.
+  finance-service:
+    <<: *small-java-service
+    build: ./server/finance-service
+    depends_on:
+      <<: *after-db-init
+    environment:
+      <<: *mysql
+      DB_SCHEMA: finance_db
+      DB_USER: finance_svc
+      DB_PASS: ${FINANCE_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY}
+      FINANCE_DATA_KEY: ${FINANCE_DATA_KEY}
+      SELLER_SERVICE_URL: http://seller-account-service:7500
+      NOTIFICATION_SERVICE_URL: http://notification-service:9150
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      COMMISSION_PERCENT: ${COMMISSION_PERCENT:-10}
+      PAYOUT_MINIMUM: ${PAYOUT_MINIMUM:-10}
+      STORE_TIME_ZONE: ${STORE_TIME_ZONE:-UTC}
+      ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
+
   # Test mailbox: catches every email instead of delivering it. Only this computer can open it.
   mailpit:
     image: axllent/mailpit:v1.35.1
@@ -301,6 +326,7 @@ services:
       - discount-service
       - recommendation-service
       - notification-service
+      - finance-service
     ports:
       - "${WEB_PORT:-${REACT_APP_PORT:-3000}}:80"
 

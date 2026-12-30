@@ -25,7 +25,7 @@ export const api = createApi({
   baseQuery,
   tagTypes: ['Catalog', 'Taxonomy', 'AdminProducts', 'Banners', 'Orders', 'AdminOrders', 'Users', 'Me', 'Wishlist',
     'Reviews', 'AdminReviews', 'Discounts', 'Emails', 'Addresses', 'Returns', 'AdminReturns',
-    'MyShop', 'Shops', 'SellerProducts', 'AdminSellers', 'SellerOrders'],
+    'MyShop', 'Shops', 'SellerProducts', 'AdminSellers', 'SellerOrders', 'Finance', 'AdminFinance'],
   endpoints: () => ({}),
 });
 

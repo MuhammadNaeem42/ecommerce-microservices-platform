@@ -89,6 +89,10 @@ public class SubOrder {
     @Column(length = 40, updatable = false)
     private String sellerEmailed;
 
+    /** Fingerprint of the earnings finance-service last accepted for this package (outbox only; null: never sent). */
+    @Column(length = 64, updatable = false)
+    private String financeState;
+
     protected SubOrder() {
     }
 
@@ -191,4 +195,6 @@ public class SubOrder {
     public java.util.List<OrderItem> getItems() {
         return order.getItems().stream().filter(i -> i.belongsTo(this)).toList();
     }
+
+    public String getFinanceState() { return financeState; }
 }

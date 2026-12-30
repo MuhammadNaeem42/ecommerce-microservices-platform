@@ -322,6 +322,9 @@ public class OrderService {
                 item.setSize(v.size());
             });
             item.setProductName(p.name());
+            if (p.category() != null) {
+                item.setCategory(p.category().id(), p.category().name());
+            }
             item.setBrand(p.brand());
             item.setImageUrl(p.imageUrl());
             item.setUnitPriceCents(toCents(p.price()));

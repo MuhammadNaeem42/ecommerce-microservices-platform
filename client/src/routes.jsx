@@ -64,6 +64,7 @@ export const router = createBrowserRouter([
           { path: 'orders', lazy: lazyPage(() => import('./pages/seller/SellerOrderPages'), 'SellerOrdersPage') },
           { path: 'orders/:id', lazy: lazyPage(() => import('./pages/seller/SellerOrderPages'), 'SellerOrderPage') },
           { path: 'customers', lazy: lazyPage(() => import('./pages/seller/SellerOrderPages'), 'SellerCustomersPage') },
+          { path: 'finance', lazy: lazyPage(() => import('./pages/seller/SellerFinancePage')) },
         ],
       },
       // printed on its own, without the panel around it
@@ -94,6 +95,10 @@ export const router = createBrowserRouter([
           { path: 'returns', lazy: lazyPage(() => import('./pages/admin/ReturnsPage')) },
           { path: 'returns/:id', lazy: lazyPage(() => import('./pages/admin/ReturnsPage'), 'ReturnDetailPage') },
           { path: 'emails', lazy: lazyPage(() => import('./pages/admin/EmailsPage')) },
+          { path: 'finance', lazy: lazyPage(() => import('./pages/admin/FinancePages'), 'AdminFinancePage') },
+          { path: 'finance/payouts/:id', lazy: lazyPage(() => import('./pages/admin/FinancePages'), 'AdminPayoutPage') },
+          { path: 'finance/sellers/:id', lazy: lazyPage(() => import('./pages/admin/FinancePages'), 'AdminSellerFinancePage') },
+          { path: 'finance/commission', lazy: lazyPage(() => import('./pages/admin/FinancePages'), 'AdminCommissionPage') },
         ],
       },
     ],

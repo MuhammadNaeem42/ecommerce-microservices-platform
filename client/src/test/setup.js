@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, vi } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
+
+// Pages render a lot of MUI in jsdom; on a busy machine the first screen can take more than the default second.
+configure({ asyncUtilTimeout: 5000 });
 
 // Node's Request cannot resolve the app's relative /api URLs; resolve them against the test page.
 const NodeRequest = globalThis.Request;

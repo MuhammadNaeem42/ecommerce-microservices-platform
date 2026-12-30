@@ -1,6 +1,7 @@
 package com.dosh.ecommerce.paymentservice.service;
 
 import com.dosh.ecommerce.paymentservice.client.DiscountClient;
+import com.dosh.ecommerce.paymentservice.client.FinanceClient;
 import com.dosh.ecommerce.paymentservice.client.NotificationClient;
 import com.dosh.ecommerce.paymentservice.client.RecommendationClient;
 import com.dosh.ecommerce.paymentservice.client.SellerClient;
@@ -10,7 +11,9 @@ import com.dosh.ecommerce.paymentservice.entity.OrderItem;
 import com.dosh.ecommerce.paymentservice.entity.PaymentStatus;
 import com.dosh.ecommerce.paymentservice.entity.SubOrder;
 import com.dosh.ecommerce.paymentservice.entity.SubOrderStatus;
+import com.dosh.ecommerce.paymentservice.entity.OrderReturn;
 import com.dosh.ecommerce.paymentservice.repository.CustomerOrderRepository;
+import com.dosh.ecommerce.paymentservice.repository.OrderReturnRepository;
 import com.dosh.ecommerce.paymentservice.repository.SubOrderRepository;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,8 +27,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Tells discount-service, recommendation-service and notification-service (customer emails) what happened to
- * orders (a transactional outbox).
+ * Tells discount-service, recommendation-service, notification-service (customer and seller emails) and
+ * finance-service (what each marketplace shop earned) what happened to orders (a transactional outbox).
  * Every change to an order marks it pending in the same transaction; this job then works out what the other
  * services should know, sends only what changed, and clears the mark. A service that is down is simply asked
  * again on the next run, so nothing is lost and nothing is sent twice in a way that matters.
@@ -52,12 +55,17 @@ public class OrderEvents {
     private final NotificationClient notifications;
     private final SellerClient sellers;
     private final SubOrderRepository subOrders;
+    private final FinanceClient finance;
+    private final OrderReturnRepository returns;
     private final int returnWindowDays;
 
     public OrderEvents(CustomerOrderRepository orders, DiscountClient discounts,
                        RecommendationClient recommendations, NotificationClient notifications, SellerClient sellers,
-                       SubOrderRepository subOrders, @Value("${returns.window-days:30}") int returnWindowDays) {
+                       SubOrderRepository subOrders, FinanceClient finance, OrderReturnRepository returns,
+                       @Value("${returns.window-days:30}") int returnWindowDays) {
         this.orders = orders;
+        this.finance = finance;
+        this.returns = returns;
         this.sellers = sellers;
         this.subOrders = subOrders;
         this.discounts = discounts;
@@ -134,8 +142,35 @@ public class OrderEvents {
             }
         }
 
+        if (!publishEarnings(order)) {
+            done = false;
+        }
+
         // only if nobody changed the order meanwhile; otherwise it is looked at again on the next run
         orders.markEventsPublished(order.getId(), order.getVersion(), !done, reco, discount, emailed);
+    }
+
+    /** What each shop earned from its package (see SellerEarnings); false if finance-service didn't take it yet. */
+    private boolean publishEarnings(CustomerOrder order) {
+        List<SubOrder> wanted = order.getSubOrders().stream().filter(s -> SellerEarnings.wanted(order, s)).toList();
+        if (wanted.isEmpty()) {
+            return true;
+        }
+        List<OrderReturn> orderReturns = returns.findByOrderIdOrderByIdDesc(order.getId());
+        boolean done = true;
+        for (SubOrder sub : wanted) {
+            FinanceClient.PackageEarnings earnings = SellerEarnings.of(order, sub, orderReturns, returnWindowDays);
+            String state = SellerEarnings.fingerprint(earnings);
+            if (state.equals(sub.getFinanceState())) {
+                continue;
+            }
+            if (finance.packageEarnings(earnings)) {
+                subOrders.markFinanced(sub.getId(), state);
+            } else {
+                done = false;
+            }
+        }
+        return done;
     }
 
     /** Emails about one package (see PackageEmails); false if one could not go out yet. */

@@ -29,6 +29,12 @@ public class InternalEmailController {
         return outbox.queueSellerOrderEmail(request);
     }
 
+    @PostMapping("/payout")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public EmailQueued payout(@Valid @RequestBody PayoutEmailRequest request) {
+        return outbox.queuePayoutEmail(request);
+    }
+
     @PostMapping("/return")
     @ResponseStatus(HttpStatus.ACCEPTED)
     public EmailQueued returnDecision(@Valid @RequestBody ReturnEmailRequest request) {

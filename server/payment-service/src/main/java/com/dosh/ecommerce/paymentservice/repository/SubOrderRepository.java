@@ -38,6 +38,11 @@ public interface SubOrderRepository extends JpaRepository<SubOrder, Long>, JpaSp
     @Query("update SubOrder s set s.customerEmailed = :customer, s.sellerEmailed = :seller where s.id = :id")
     int markEmailed(@Param("id") Long id, @Param("customer") String customer, @Param("seller") String seller);
 
+    @Modifying
+    @Transactional
+    @Query("update SubOrder s set s.financeState = :state where s.id = :id")
+    int markFinanced(@Param("id") Long id, @Param("state") String state);
+
     /** [status, count] of a seller's packages in placed orders. */
     @Query("""
             select s.status, count(s) from SubOrder s join s.order o

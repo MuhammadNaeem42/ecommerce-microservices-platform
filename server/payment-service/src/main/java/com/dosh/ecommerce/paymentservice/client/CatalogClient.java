@@ -25,12 +25,18 @@ public class CatalogClient {
 
     /**
      * variants: the product's colours and sizes (empty when it is sold as one item). seller: the marketplace shop
-     * selling it, null for the store's own products.
+     * selling it, null for the store's own products. category: where it is listed (commission can depend on it).
      */
     public record CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
-                                 boolean active, List<CatalogVariant> variants, CatalogSeller seller) {
+                                 boolean active, List<CatalogVariant> variants, CatalogSeller seller,
+                                 CatalogCategory category) {
         public CatalogProduct {
             variants = variants == null ? List.of() : List.copyOf(variants);
+        }
+
+        public CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
+                              boolean active, List<CatalogVariant> variants, CatalogSeller seller) {
+            this(id, name, price, imageUrl, brand, stock, active, variants, seller, null);
         }
 
         public CatalogProduct(Long id, String name, BigDecimal price, String imageUrl, String brand, int stock,
@@ -49,6 +55,9 @@ public class CatalogClient {
     }
 
     public record CatalogSeller(Long id, String name, String slug) {
+    }
+
+    public record CatalogCategory(Long id, String name) {
     }
 
     public record CatalogVariant(Long id, String color, String size, int stock) {

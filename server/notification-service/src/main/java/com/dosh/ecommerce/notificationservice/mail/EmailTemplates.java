@@ -487,6 +487,66 @@ public class EmailTemplates {
         return new RenderedEmail(subject, text.toString(), page(subject, html.toString()));
     }
 
+    // ---- a shop's payouts ----
+
+    public RenderedEmail payout(PayoutEmailRequest r) {
+        String currency = r.currency() == null || r.currency().isBlank() ? defaultCurrency : r.currency();
+        String shop = r.shopName() == null || r.shopName().isBlank() ? "A shop" : r.shopName().strip();
+        String amount = money(r.amount(), currency);
+        String account = (r.bankName() == null || r.bankName().isBlank() ? "the bank account" : r.bankName().strip())
+                + (r.accountLast4() == null || r.accountLast4().isBlank() ? "" : " •••• " + r.accountLast4());
+        String subject;
+        String hi;
+        String link;
+        String linkLabel;
+        List<String> lines = new ArrayList<>();
+        switch (r.event()) {
+            case REQUESTED -> {
+                subject = "Payout request from " + shop + ": " + amount;
+                hi = "Hello,";
+                lines.add(shop + " asked to be paid " + amount + " to " + account + ".");
+                lines.add("Send it by bank transfer, then record it with the transfer's reference in Admin > Finance. "
+                        + "If it can't be paid, reject it with the reason: the money goes back on the shop's balance.");
+                link = publicUrl + "/admin/finance/payouts/" + r.payoutId();
+                linkLabel = "Open the payout";
+            }
+            case PAID -> {
+                subject = "You've been paid " + amount;
+                hi = "Hi " + shop + ",";
+                lines.add(storeName + " has sent " + amount + " to " + account + ".");
+                if (r.transferReference() != null && !r.transferReference().isBlank()) {
+                    lines.add("Transfer reference: " + r.transferReference().strip());
+                }
+                if (r.note() != null && !r.note().isBlank()) {
+                    lines.add("Note from the store: " + r.note().strip());
+                }
+                lines.add("Banks can take a few working days to show a transfer.");
+                link = publicUrl + "/seller/finance";
+                linkLabel = "See your balance";
+            }
+            default -> {
+                subject = "Your payout request of " + amount + " wasn't paid";
+                hi = "Hi " + shop + ",";
+                lines.add(storeName + " didn't pay your request of " + amount + ".");
+                if (r.note() != null && !r.note().isBlank()) {
+                    lines.add("Reason: " + r.note().strip());
+                }
+                lines.add("The money is back on your balance. Check your bank details, then ask again.");
+                link = publicUrl + "/seller/finance";
+                linkLabel = "See your balance";
+            }
+        }
+        StringBuilder text = new StringBuilder(hi).append("\n\n");
+        StringBuilder html = new StringBuilder(p(esc(hi)));
+        for (String line : lines) {
+            text.append(line).append("\n\n");
+            html.append(p(esc(line)));
+        }
+        text.append(linkLabel).append(": ").append(link).append("\n\n").append(storeName).append("\n");
+        html.append(button(link, linkLabel));
+        return new RenderedEmail(subject, text.toString(), page(subject, html.toString()));
+    }
+
     // ---- password reset ----
 
     public RenderedEmail passwordReset(String firstName, String token, Instant expiresAt) {

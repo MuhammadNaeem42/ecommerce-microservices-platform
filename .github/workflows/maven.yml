@@ -26,6 +26,7 @@ jobs:
           - discount-service
           - recommendation-service
           - notification-service
+          - finance-service
     defaults:
       run:
         working-directory: server/${{ matrix.service }}

@@ -306,7 +306,10 @@ class CatalogApiTest {
                 .andExpect(jsonPath("$.items[0].active").value(false));
         mvc.perform(get("/products/lookup").param("ids", cheapDress + "," + hidden + ",999999,abc"))
                 .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[?(@.id==" + hidden + ")].active").value(contains(false)));
+                .andExpect(jsonPath("$[?(@.id==" + hidden + ")].active").value(contains(false)))
+                // checkout keeps each item's category, for marketplace commission by category
+                .andExpect(jsonPath("$[?(@.id==" + cheapDress + ")].category.id").value(contains(notNullValue())))
+                .andExpect(jsonPath("$[?(@.id==" + cheapDress + ")].category.name").value(contains(notNullValue())));
 
         as(admin, get("/admin/inventory").param("lowStockThreshold", "2"))
                 .andExpect(jsonPath("$.outOfStock").value(1))

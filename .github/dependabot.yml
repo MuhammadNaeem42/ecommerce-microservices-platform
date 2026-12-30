@@ -13,6 +13,7 @@ updates:
       - /server/discount-service
       - /server/recommendation-service
       - /server/notification-service
+      - /server/finance-service
     schedule:
       interval: weekly
     groups:
@@ -47,6 +48,7 @@ updates:
       - /server/discount-service
       - /server/recommendation-service
       - /server/notification-service
+      - /server/finance-service
       - /client
     schedule:
       interval: weekly

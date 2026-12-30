@@ -111,7 +111,9 @@ public class CatalogQueryService {
                 .map(p -> new ProductSummary(p.getId(), p.getName(), p.getPrice(), p.primaryImage(),
                         p.getBrand().getName(), p.getStock(), p.isActive(), p.getRatingAverage(), p.getRatingCount(),
                         variants(p), p.getSeller() == null ? null
-                        : new Ref(p.getSeller().getId(), p.getSeller().getName(), p.getSeller().getSlug())))
+                        : new Ref(p.getSeller().getId(), p.getSeller().getName(), p.getSeller().getSlug()),
+                        p.getCategory() == null ? null
+                        : new Ref(p.getCategory().getId(), p.getCategory().getName(), p.getCategory().getSlug())))
                 .toList();
     }
 

@@ -352,6 +352,40 @@ class NotificationApiTest {
                 .andExpect(status().isBadRequest());
     }
 
+    private static String payoutEmail(String event, String to, String extra) {
+        return """
+                {"key":"payout-9:%s","to":"%s","event":"%s","payoutId":9,"shopName":"Noir <Coffee>","amount":30.00,
+                 "currency":"usd","bankName":"City Bank","accountLast4":"6702"%s}
+                """.formatted(event, to, event, extra);
+    }
+
+    @Test
+    void adminsHearOfPayoutRequestsAndShopsOfTheOutcome() throws Exception {
+        internal("/internal/emails/payout", payoutEmail("REQUESTED", "Boss@Example.com", "")).andExpect(status().isAccepted());
+        EmailMessage asked = emails.findByDedupeKey("payout-9:REQUESTED").orElseThrow();
+        assertThat(asked.getKind()).isEqualTo(EmailKind.PAYOUT_REQUESTED);
+        assertThat(asked.getRecipient()).isEqualTo("boss@example.com");
+        assertThat(asked.getReference()).isEqualTo("payout-9");
+        assertThat(asked.getSubject()).isEqualTo("Payout request from Noir <Coffee>: $30.00");
+        assertThat(asked.getTextBody()).contains("Noir <Coffee> asked to be paid $30.00 to City Bank •••• 6702.",
+                "https://shop.example.test/admin/finance/payouts/9");
+        assertThat(asked.getHtmlBody()).contains("Noir &lt;Coffee&gt;").doesNotContain("Noir <Coffee>");
+
+        internal("/internal/emails/payout", payoutEmail("PAID", "noir@example.test",
+                ",\"transferReference\":\"TRX-1\",\"note\":\"Sent today\"")).andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("payout-9:PAID").orElseThrow().getTextBody())
+                .contains("Hi Noir <Coffee>,", "Test Store has sent $30.00 to City Bank •••• 6702.", "Transfer reference: TRX-1",
+                        "Note from the store: Sent today", "https://shop.example.test/seller/finance");
+
+        internal("/internal/emails/payout", payoutEmail("REJECTED", "noir@example.test", ",\"note\":\"Name doesn't match\""))
+                .andExpect(status().isAccepted());
+        EmailMessage rejected = emails.findByDedupeKey("payout-9:REJECTED").orElseThrow();
+        assertThat(rejected.getSubject()).isEqualTo("Your payout request of $30.00 wasn't paid");
+        assertThat(rejected.getTextBody()).contains("Reason: Name doesn't match", "The money is back on your balance.");
+
+        internal("/internal/emails/payout", payoutEmail("PAID", "not-an-email", "")).andExpect(status().isBadRequest());
+    }
+
     @Test
     void failedSendsAreRetriedLaterAndCanBeResentByAnAdmin() throws Exception {
         internal("/internal/emails/order", orderEmail("order-12:PLACED", "PLACED", "")).andExpect(status().isAccepted());
