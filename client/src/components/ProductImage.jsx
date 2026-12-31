@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import Box from '@mui/material/Box';
-import CheckroomOutlined from '@mui/icons-material/CheckroomOutlined';
+import ImageOutlined from '@mui/icons-material/ImageOutlined';
 import { imageSrc } from '../config';
 import { palette } from '../theme';
 
@@ -21,7 +21,7 @@ export default function ProductImage({ src, alt, ratio = '4 / 5', sx, ...rest })
         />
       ) : (
         <Box sx={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', color: palette.muted }}>
-          <CheckroomOutlined sx={{ fontSize: 40, opacity: 0.5 }} />
+          <ImageOutlined sx={{ fontSize: 40, opacity: 0.5 }} />
         </Box>
       )}
     </Box>

@@ -15,7 +15,7 @@ function Sender({ pkg, linkShops }) {
 
 /**
  * An order's items, one section per package, each with who sends it, where it is and its tracking number.
- * renderItem draws one item of a package. labels: customer (default) or store words for the statuses.
+ * renderItem(item, index, package) draws one item of a package. labels: customer (default) or store words for the statuses.
  */
 export default function OrderPackages({ order, renderItem, linkShops = true, storeLabels = false }) {
   const count = order.packages.length;
@@ -49,7 +49,7 @@ export default function OrderPackages({ order, renderItem, linkShops = true, sto
               </Typography>
             )}
             <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, opacity: stopped ? 0.6 : 1 }}>
-              {p.items.map((item, i) => renderItem(item, i))}
+              {p.items.map((item, i) => renderItem(item, i, p))}
             </Box>
           </Box>
         );

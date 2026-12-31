@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import Alert from '@mui/material/Alert';
+import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -37,15 +38,45 @@ const toForm = (p) => ({
   variants: (p.variants ?? []).map((v) => ({ id: v.id, color: v.color ?? '', size: v.size ?? '', stock: String(v.stock) })),
 });
 
-function TaxonomySelect({ control, name, label, options, serverError }) {
+function TaxonomySelect({ control, name, label, options, serverError, help, disabled }) {
   return (
     <Controller name={name} control={control} rules={{ required: `Choose a ${label.toLowerCase()}` }}
       render={({ field, fieldState }) => (
-        <TextField {...field} select fullWidth label={label} error={Boolean(fieldState.error || serverError)}
-          helperText={fieldState.error?.message ?? serverError}>
+        <TextField {...field} select fullWidth label={label} error={Boolean(fieldState.error || serverError)} disabled={disabled}
+          helperText={fieldState.error?.message ?? serverError ?? help}>
           {options.map((o) => <MenuItem key={o.id} value={o.id}>{o.name}</MenuItem>)}
         </TextField>
       )} />
+  );
+}
+
+/** Categories offered under a department: those of that department, and those of every department. */
+const categoriesOf = (categories, departmentId) => (departmentId === '' || departmentId == null ? []
+  : categories.filter((c) => !c.departmentIds?.length || c.departmentIds.includes(Number(departmentId))));
+
+/** A brand of the store's, or (typed) a new one: saved with the product. brandId holds an id or the typed name. */
+function BrandField({ control, brands, serverError }) {
+  return (
+    <Controller name="brandId" control={control}
+      rules={{ validate: (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) || 'Choose a brand, or type a new one' }}
+      render={({ field, fieldState }) => {
+        const value = typeof field.value === 'number' ? brands.find((b) => b.id === field.value) ?? null : field.value || null;
+        // a store brand of that name (any case) is that brand; anything else is a new one
+        const byName = (text) => brands.find((b) => b.name.toLowerCase() === text.trim().toLowerCase())?.id ?? text;
+        return (
+          <Autocomplete freeSolo autoSelect options={brands} value={value}
+            getOptionLabel={(o) => (typeof o === 'string' ? o : o.name)}
+            isOptionEqualToValue={(o, v) => typeof v !== 'string' && o.id === v.id}
+            onChange={(_e, v) => field.onChange(v == null ? '' : typeof v === 'string' ? byName(v) : v.id)}
+            // what is typed counts at once, so saving straight after typing a new brand keeps it
+            onInputChange={(_e, text, reason) => { if (reason === 'input') field.onChange(byName(text)); }}
+            onBlur={field.onBlur}
+            renderInput={(params) => (
+              <TextField {...params} label="Brand" inputRef={field.ref} error={Boolean(fieldState.error || serverError)}
+                helperText={fieldState.error?.message ?? serverError ?? 'Pick one, or type a new brand: it is added when you save.'} />
+            )} />
+        );
+      }} />
   );
 }
 
@@ -87,7 +118,16 @@ export function ProductForm({ id, query, choices, saving: [save, { error: saveEr
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [toast, showToast] = useToast();
 
-  const { control, handleSubmit, reset, formState: { isDirty } } = useForm({ defaultValues: EMPTY });
+  const { control, handleSubmit, reset, setValue, getValues, formState: { isDirty } } = useForm({ defaultValues: EMPTY });
+  const departmentId = useWatch({ control, name: 'departmentId' });
+  const offered = useMemo(() => categoriesOf(categories, departmentId), [categories, departmentId]);
+  // a category that isn't offered under the newly chosen department is cleared
+  useEffect(() => {
+    const current = getValues('categoryId');
+    if (current !== '' && categories.length && !offered.some((c) => c.id === current)) {
+      setValue('categoryId', '', { shouldDirty: true });
+    }
+  }, [departmentId, categories, offered, getValues, setValue]);
   useEffect(() => {
     if (product) reset(toForm(product));
   }, [product, reset]);
@@ -102,8 +142,11 @@ export function ProductForm({ id, query, choices, saving: [save, { error: saveEr
     const variants = values.variants.map((v) => ({
       id: v.id ?? null, color: v.color.trim() || null, size: v.size.trim() || null, stock: Number(v.stock),
     }));
+    const brand = values.brandId;
     const body = {
       ...values,
+      brandId: typeof brand === 'number' ? brand : null,
+      brandName: typeof brand === 'string' ? brand.trim() : null,
       name: values.name.trim(),
       description: values.description.trim() || null,
       price: Number(values.price),
@@ -149,7 +192,7 @@ export function ProductForm({ id, query, choices, saving: [save, { error: saveEr
               render={({ field, fieldState }) => (
                 <TextField {...field} label="Description" fullWidth multiline minRows={5}
                   error={Boolean(fieldState.error || server.description)}
-                  helperText={fieldState.error?.message ?? server.description ?? 'Materials, fit, care. Line breaks are kept.'} />
+                  helperText={fieldState.error?.message ?? server.description ?? "What it is, what it's made of, how to use or care for it. Line breaks are kept."} />
               )} />
           </Paper>
           <Paper variant="outlined" sx={{ p: 3 }}>
@@ -190,8 +233,9 @@ export function ProductForm({ id, query, choices, saving: [save, { error: saveEr
           </Paper>
           <Paper variant="outlined" sx={{ p: 3, display: 'grid', gap: 2.5 }}>
             <TaxonomySelect control={control} name="departmentId" label="Department" options={departments} serverError={server.departmentId} />
-            <TaxonomySelect control={control} name="categoryId" label="Category" options={categories} serverError={server.categoryId} />
-            <TaxonomySelect control={control} name="brandId" label="Brand" options={brands} serverError={server.brandId} />
+            <TaxonomySelect control={control} name="categoryId" label="Category" options={offered} serverError={server.categoryId}
+              disabled={departmentId === ''} help={departmentId === '' ? 'Choose a department first.' : undefined} />
+            <BrandField control={control} brands={brands} serverError={server.brandId ?? server.brandName} />
             <Typography variant="body2" sx={{ color: 'text.secondary' }}>{choicesNote}</Typography>
           </Paper>
           {saveError && saveError.status !== 400 && <Alert severity="error">{errorMessage(saveError)}</Alert>}

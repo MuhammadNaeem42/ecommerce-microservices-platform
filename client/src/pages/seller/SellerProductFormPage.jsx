@@ -16,6 +16,6 @@ export default function SellerProductFormPage() {
   return (
     <ProductForm id={id} query={query} choices={{ departments, categories, brands }} saving={saving} deleting={deleting}
       base="/seller/products" backLabel="All products" seller
-      choicesNote="Missing a department, category or brand? Ask the store to add it." />
+      choicesNote="Missing a department or category? Ask the store to add it. A new brand: just type its name." />
   );
 }

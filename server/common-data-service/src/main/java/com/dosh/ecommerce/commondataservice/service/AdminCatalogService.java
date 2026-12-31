@@ -1,5 +1,7 @@
 package com.dosh.ecommerce.commondataservice.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import com.dosh.ecommerce.commondataservice.dto.CatalogDtos.*;
 import com.dosh.ecommerce.commondataservice.entity.*;
 import com.dosh.ecommerce.commondataservice.exception.ApiException;
@@ -20,6 +22,8 @@ import java.util.function.ToLongFunction;
 @Service
 @Transactional
 public class AdminCatalogService {
+
+    private static final Logger log = LoggerFactory.getLogger(AdminCatalogService.class);
 
     public enum Kind { DEPARTMENT, CATEGORY, BRAND }
 
@@ -76,6 +80,7 @@ public class AdminCatalogService {
         ensureNameFree(repo, name, null);
         Taxonomy entity = newInstance(kind).get();
         apply(entity, request, repo);
+        applyDepartments(entity, request);
         return view(save(kind, entity), 0);
     }
 
@@ -84,6 +89,7 @@ public class AdminCatalogService {
         Taxonomy entity = repo.findById(id).orElseThrow(() -> notFound(kind));
         ensureNameFree(repo, request.name().trim(), id);
         apply(entity, request, repo);
+        applyDepartments(entity, request);
         cache.invalidate();
         return view(entity, usage(kind).applyAsLong(id));
     }
@@ -97,6 +103,14 @@ public class AdminCatalogService {
         if (used > 0) {
             throw new ApiException(HttpStatus.CONFLICT, "It is used by " + used + " product(s). Move or delete those first.");
         }
+        if (kind == Kind.DEPARTMENT) {
+            // categories offered only under it are then offered everywhere: better than under nothing
+            for (Category c : categories.findAll()) {
+                if (c.getDepartments().removeIf(d -> d.getId().equals(id))) {
+                    categories.save(c);
+                }
+            }
+        }
         repo.deleteById(id);
         cache.invalidate();
     }
@@ -105,9 +119,9 @@ public class AdminCatalogService {
 
     /** Departments, categories or brands to choose from (marketplace sellers' product form). */
     @Transactional(readOnly = true)
-    public List<Ref> choices(Kind kind) {
+    public List<Choice> choices(Kind kind) {
         return repository(kind).findAllByOrderByPositionAscNameAsc().stream()
-                .map(t -> new Ref(t.getId(), t.getName(), t.getSlug())).toList();
+                .map(t -> new Choice(t.getId(), t.getName(), t.getSlug(), departmentIds(t))).toList();
     }
 
     /** seller: null for every product, "store" for the store's own, "shops" for marketplace shops', or a shop's id. */
@@ -248,12 +262,17 @@ public class AdminCatalogService {
     private void apply(Product product, ProductRequest r) {
         product.setName(r.name().trim());
         product.setDescription(r.description() == null || r.description().isBlank() ? null : r.description().trim());
-        product.setBrand(brands.findById(r.brandId())
-                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected brand no longer exists.")));
-        product.setDepartment(departments.findById(r.departmentId())
-                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected department no longer exists.")));
-        product.setCategory(categories.findById(r.categoryId())
-                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected category no longer exists.")));
+        product.setBrand(brand(r));
+        Department department = departments.findById(r.departmentId())
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected department no longer exists."));
+        Category category = categories.findById(r.categoryId())
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected category no longer exists."));
+        if (!category.allows(department)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, category.getName() + " isn't a category of " + department.getName() + ".",
+                    Map.of("categoryId", "Not in " + department.getName()));
+        }
+        product.setDepartment(department);
+        product.setCategory(category);
         product.setPrice(r.price());
         product.setImages(r.images().stream().map(String::trim).toList());
         product.setActive(r.active());
@@ -330,6 +349,46 @@ public class AdminCatalogService {
         banner.setActive(r.active());
     }
 
+    /**
+     * The chosen brand, or the brand named in the request: an existing one of that name (any case), else a new one.
+     * Sellers of all kinds of goods can so add their brand themselves; the admins can rename or merge brands later.
+     */
+    private Brand brand(ProductRequest r) {
+        if (r.brandId() != null) {
+            return brands.findById(r.brandId())
+                    .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "The selected brand no longer exists."));
+        }
+        String name = r.brandName() == null ? "" : r.brandName().strip().replaceAll("\\s+", " ");
+        if (name.isEmpty()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Choose a brand, or type a new one.", Map.of("brandId", "Choose a brand"));
+        }
+        return brands.findByNameIgnoreCase(name).orElseGet(() -> {
+            Brand brand = new Brand();
+            brand.setName(name);
+            brand.setSlug(Slugs.unique(name, brands::existsBySlug));
+            Brand saved = brands.save(brand);
+            log.info("Brand \"{}\" added with a product", name);
+            return saved;
+        });
+    }
+
+    /** A category's departments, when the request names them (null leaves them as they are). */
+    private void applyDepartments(Taxonomy entity, TaxonomyRequest r) {
+        if (!(entity instanceof Category category) || r.departmentIds() == null) {
+            return;
+        }
+        Set<Long> wanted = new HashSet<>(r.departmentIds());
+        List<Department> found = departments.findAllById(wanted);
+        if (found.size() != wanted.size()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "One of the departments no longer exists.");
+        }
+        category.setDepartments(new HashSet<>(found));
+    }
+
+    private static List<Long> departmentIds(Taxonomy t) {
+        return t instanceof Category c ? c.getDepartments().stream().map(Department::getId).sorted().toList() : null;
+    }
+
     private static void apply(Taxonomy entity, TaxonomyRequest r, TaxonomyRepository<? extends Taxonomy> repo) {
         String name = r.name().trim();
         if (!name.equals(entity.getName())) {
@@ -393,7 +452,7 @@ public class AdminCatalogService {
 
     private static TaxonomyView view(Taxonomy t, long count) {
         return new TaxonomyView(t.getId(), t.getName(), t.getSlug(), t.getImageUrl(), t.isFeatured(), t.getPosition(), count,
-                t instanceof Category c ? SizeGuides.parse(c.getSizeGuide()) : null);
+                t instanceof Category c ? SizeGuides.parse(c.getSizeGuide()) : null, departmentIds(t));
     }
 
     private static AdminBannerView view(Banner b) {

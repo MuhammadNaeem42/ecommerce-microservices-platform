@@ -20,7 +20,7 @@ import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import Add from '@mui/icons-material/Add';
-import CheckroomOutlined from '@mui/icons-material/CheckroomOutlined';
+import Inventory2Outlined from '@mui/icons-material/Inventory2Outlined';
 import ContentCopy from '@mui/icons-material/ContentCopy';
 import SearchIcon from '@mui/icons-material/Search';
 import { errorMessage } from '../../api/api';
@@ -211,7 +211,7 @@ export function SellerProductsPage() {
       <PausedNotice shop={shop} />
       {error && <Alert severity={error.status === 403 ? 'info' : 'error'} sx={{ mb: 3 }}>{errorMessage(error)}</Alert>}
       {!error && !isLoading && data?.total === 0 && !filtered ? (
-        <EmptyState icon={<CheckroomOutlined />} title="No products yet"
+        <EmptyState icon={<Inventory2Outlined />} title="No products yet"
           action={isOpen(shop) && <Button variant="contained" component={RouterLink} to="/seller/products/new">Add your first product</Button>}>
           Products you add go on sale under your shop's name as soon as you save them.
         </EmptyState>

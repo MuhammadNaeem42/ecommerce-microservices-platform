@@ -124,7 +124,9 @@ public final class CatalogDtos {
             String name,
             @Pattern(regexp = IMAGE_URL, message = "Image must be an uploaded image or an http(s) URL") String imageUrl,
             Boolean featured,
-            @Min(0) @Max(10000) Integer position) {
+            @Min(0) @Max(10000) Integer position,
+            /** Categories only: the departments it is offered under (empty: every department; null: unchanged). */
+            @Size(max = 100) List<@NotNull Long> departmentIds) {
 
         public TaxonomyRequest {
             featured = featured != null && featured;
@@ -132,9 +134,16 @@ public final class CatalogDtos {
         }
     }
 
-    /** sizeGuide: categories only; null when there is none. */
+    /**
+     * sizeGuide: categories only; null when there is none. departmentIds: categories only, the departments it is
+     * offered under (empty: every department).
+     */
     public record TaxonomyView(Long id, String name, String slug, String imageUrl, boolean featured, int position,
-                               long productCount, SizeGuide sizeGuide) {
+                               long productCount, SizeGuide sizeGuide, List<Long> departmentIds) {
+    }
+
+    /** Something a product can be filed under. departmentIds: for categories, as in TaxonomyView; null otherwise. */
+    public record Choice(Long id, String name, String slug, List<Long> departmentIds) {
     }
 
     /** text: one row per line, headings first, values separated by tabs or commas. Empty removes the guide. */
@@ -144,7 +153,9 @@ public final class CatalogDtos {
     public record ProductRequest(
             @NotBlank(message = "Name is required") @Size(max = 200) String name,
             @Size(max = 5000, message = "Description must be 5000 characters or fewer") String description,
-            @NotNull(message = "Choose a brand") Long brandId,
+            /** An existing brand; or leave it out and give brandName to add a new one (or reuse one of that name). */
+            Long brandId,
+            @Size(max = 80, message = "The brand's name must be 80 characters or fewer") String brandName,
             @NotNull(message = "Choose a department") Long departmentId,
             @NotNull(message = "Choose a category") Long categoryId,
             @NotNull(message = "Price is required") @DecimalMin(value = "0.01", message = "Price must be at least 0.01")

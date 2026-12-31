@@ -61,7 +61,9 @@ public class CatalogQueryService {
     public List<NavDepartment> navigation() {
         Map<Long, List<NavLink>> categoriesByDept = groupLinks(products.countCategoriesByDepartment(), 12);
         Map<Long, List<NavLink>> brandsByDept = groupLinks(products.countBrandsByDepartment(), 10);
+        // a department shows up once something is on sale in it, so new ones don't lead shoppers to empty pages
         return departments.findAllByOrderByPositionAscNameAsc().stream()
+                .filter(d -> categoriesByDept.containsKey(d.getId()))
                 .map(d -> new NavDepartment(d.getName(), d.getSlug(),
                         categoriesByDept.getOrDefault(d.getId(), List.of()),
                         brandsByDept.getOrDefault(d.getId(), List.of())))

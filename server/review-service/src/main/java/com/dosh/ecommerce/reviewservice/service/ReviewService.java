@@ -1,5 +1,7 @@
 package com.dosh.ecommerce.reviewservice.service;
 
+import java.util.Set;
+import java.util.LinkedHashSet;
 import com.dosh.ecommerce.reviewservice.client.CatalogClient;
 import com.dosh.ecommerce.reviewservice.client.CatalogClient.CatalogProduct;
 import com.dosh.ecommerce.reviewservice.client.PurchaseClient;
@@ -75,6 +77,26 @@ public class ReviewService {
             case NO -> new ReviewEligibility(false, NOT_RECEIVED, null);
             case UNKNOWN -> new ReviewEligibility(false, UNAVAILABLE, null);
         };
+    }
+
+    @Transactional(readOnly = true)
+    public List<MyReview> mine(String username, String productIds) {
+        Set<Long> ids = new LinkedHashSet<>();
+        for (String part : productIds.split(",")) {
+            String id = part.strip();
+            if (id.isEmpty()) {
+                continue;
+            }
+            if (!id.matches("\\d{1,18}") || ids.size() >= 100) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "Give up to 100 product ids, separated by commas.");
+            }
+            ids.add(Long.valueOf(id));
+        }
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return reviews.findByUsernameAndProductIdIn(username, ids).stream()
+                .map(r -> new MyReview(r.getProductId(), r.getRating(), r.isHidden())).toList();
     }
 
     /** Creates or replaces the customer's review of the product. */

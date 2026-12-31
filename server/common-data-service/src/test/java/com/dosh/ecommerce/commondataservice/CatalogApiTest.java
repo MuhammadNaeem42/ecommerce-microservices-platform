@@ -75,7 +75,7 @@ class CatalogApiTest {
     @BeforeEach
     void clean() {
         for (String table : List.of("catalog_stock_alert", "catalog_low_stock_notice", "catalog_product_deletion", "catalog_stock_reservation_line", "catalog_stock_reservation", "catalog_product_image",
-                "catalog_product_variant", "catalog_product", "catalog_seller", "catalog_banner", "catalog_brand", "catalog_category", "catalog_department")) {
+                "catalog_product_variant", "catalog_product", "catalog_seller", "catalog_banner", "catalog_brand", "catalog_category_department", "catalog_category", "catalog_department")) {
             jdbc.execute("delete from " + table);
         }
     }
@@ -351,6 +351,66 @@ class CatalogApiTest {
         // the product page uses the same ranking
         mvc.perform(get("/products/" + slim))
                 .andExpect(jsonPath("$.related[*].id").value(contains((int) straight, (int) womens, (int) jacket)));
+    }
+
+    private ResultActions json(String token, AbstractMockHttpServletRequestBuilder<?> request, String body) throws Exception {
+        return as(token, request.contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    @Test
+    void storesSellAllKindsOfGoodsWithCategoriesPerDepartment() throws Exception {
+        long women = taxonomy("departments", "Women", false);
+        long electronics = taxonomy("departments", "Electronics", false);
+        long garden = taxonomy("departments", "Garden", false);
+        long phones = create("/admin/categories", "{\"name\":\"Phones\",\"departmentIds\":[%d]}".formatted(electronics));
+        long gifts = taxonomy("categories", "Gifts", false); // no departments: offered under every one
+        as(admin, get("/admin/categories"))
+                .andExpect(jsonPath("$[?(@.name=='Phones')].departmentIds[0]").value(contains((int) electronics)))
+                .andExpect(jsonPath("$[?(@.name=='Gifts')].departmentIds.length()").value(contains(0)));
+
+        // a phone can't be filed under Women
+        json(admin, post("/admin/products"), """
+                {"name":"Phone","brandName":"Nokia","departmentId":%d,"categoryId":%d,"price":199,"stock":3,
+                 "images":["https://cdn.example.com/p.jpg"]}""".formatted(women, phones))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.categoryId").value("Not in Women"));
+        // a brand the store doesn't have yet is added with the product, and reused by name
+        long phone = create("/admin/products", """
+                {"name":"Phone","brandName":"  Nokia ","departmentId":%d,"categoryId":%d,"price":199,"stock":3,
+                 "images":["https://cdn.example.com/p.jpg"]}""".formatted(electronics, phones));
+        create("/admin/products", """
+                {"name":"Gift card","brandName":"nokia","departmentId":%d,"categoryId":%d,"price":25,"stock":9,
+                 "images":["https://cdn.example.com/g.jpg"]}""".formatted(electronics, gifts));
+        as(admin, get("/admin/brands"))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Nokia"))
+                .andExpect(jsonPath("$[0].productCount").value(2));
+        as(admin, get("/admin/products/" + phone)).andExpect(jsonPath("$.brandId").isNumber());
+        json(admin, post("/admin/products"), """
+                {"name":"Nameless","brandName":"  ","departmentId":%d,"categoryId":%d,"price":5,"stock":1,
+                 "images":["https://cdn.example.com/n.jpg"]}""".formatted(electronics, gifts))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.details.brandId").exists());
+
+        // the storefront's menu shows departments once something is on sale in them
+        mvc.perform(get("/navigation"))
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].name").value("Electronics"))
+                .andExpect(jsonPath("$[0].categories.length()").value(2));
+
+        // sellers see which departments each category belongs to
+        shop(5, "jane", "Jane's Gadgets", "janes-gadgets", true);
+        as(user, get("/seller/categories"))
+                .andExpect(jsonPath("$[?(@.name=='Phones')].departmentIds[0]").value(contains((int) electronics)));
+
+        // changing a category's departments; leaving them out keeps them; a removed department frees its categories
+        json(admin, put("/admin/categories/" + phones), "{\"name\":\"Mobile phones\",\"departmentIds\":[%d,%d]}".formatted(electronics, garden))
+                .andExpect(jsonPath("$.departmentIds.length()").value(2));
+        json(admin, put("/admin/categories/" + phones), "{\"name\":\"Mobile phones\"}")
+                .andExpect(jsonPath("$.departmentIds.length()").value(2));
+        json(admin, post("/admin/categories"), "{\"name\":\"Tools\",\"departmentIds\":[999999]}").andExpect(status().isBadRequest());
+        as(admin, delete("/admin/departments/" + garden)).andExpect(status().isNoContent());
+        as(admin, get("/admin/categories"))
+                .andExpect(jsonPath("$[?(@.name=='Mobile phones')].departmentIds[0]").value(contains((int) electronics)));
     }
 
     @Test

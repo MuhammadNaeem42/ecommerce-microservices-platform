@@ -16,7 +16,7 @@ function Row({ label, value, strong }) {
   );
 }
 
-function ItemRow({ item: i, currency }) {
+function ItemRow({ item: i, currency, action }) {
   return (
     <Box component="li" sx={{ display: 'grid', gridTemplateColumns: '64px 1fr auto', gap: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
       <ProductImage src={i.imageUrl} alt="" sx={{ borderRadius: 1 }} />
@@ -27,6 +27,7 @@ function ItemRow({ item: i, currency }) {
           <Typography variant="body2" sx={{ fontWeight: 600 }}>{[i.color, i.size].filter(Boolean).join(', ')}</Typography>
         )}
         <Typography variant="body2" sx={{ color: 'text.secondary' }}>{i.quantity} × {money(i.unitPrice, currency)}</Typography>
+        {action}
       </Box>
       <Typography sx={{ fontWeight: 600 }}>{money(i.lineTotal, currency)}</Typography>
     </Box>
@@ -36,8 +37,9 @@ function ItemRow({ item: i, currency }) {
 /**
  * Everything a customer (or admin) needs to know about one order. An order with marketplace shops' items is shown
  * package by package. storeLabels: the store's words for package steps (admins), not the customer's.
+ * itemAction(item, delivered): something to show under an item, such as a link to review it.
  */
-export default function OrderSummary({ order, storeLabels = false }) {
+export default function OrderSummary({ order, storeLabels = false, itemAction }) {
   const packages = showsPackages(order);
   const a = order.shippingAddress;
   return (
@@ -61,10 +63,16 @@ export default function OrderSummary({ order, storeLabels = false }) {
 
       {packages ? (
         <OrderPackages order={order} storeLabels={storeLabels}
-          renderItem={(item) => <ItemRow key={`${item.productId}:${item.variantId ?? ''}`} item={item} currency={order.currency} />} />
+          renderItem={(item, _i, pkg) => (
+            <ItemRow key={`${item.productId}:${item.variantId ?? ''}`} item={item} currency={order.currency}
+              action={itemAction?.(item, pkg.status === 'DELIVERED')} />
+          )} />
       ) : (
         <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0, borderTop: 1, borderColor: 'divider' }}>
-          {order.items.map((i) => <ItemRow key={`${i.productId}:${i.variantId ?? ''}`} item={i} currency={order.currency} />)}
+          {order.items.map((i) => (
+            <ItemRow key={`${i.productId}:${i.variantId ?? ''}`} item={i} currency={order.currency}
+              action={itemAction?.(i, order.fulfillmentStatus === 'DELIVERED')} />
+          ))}
         </Box>
       )}
 

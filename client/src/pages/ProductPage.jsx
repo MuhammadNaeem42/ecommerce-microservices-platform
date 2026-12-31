@@ -221,7 +221,7 @@ export default function ProductPage() {
         </Box>
       </Box>
 
-      <ProductReviews productId={product.id} />
+      <ProductReviews productId={product.id} openForm={searchParams.get('review') === '1'} />
 
       <ProductShelf title="Customers also bought" products={alsoBought.products} />
       <ProductShelf title="You may also like"

@@ -38,6 +38,10 @@ public final class ReviewDtos {
                                   int rating, String title, String body, boolean hidden, Instant createdAt) {
     }
 
+    /** One of the customer's own reviews, for their orders page. hidden: taken down by the store. */
+    public record MyReview(Long productId, int rating, boolean hidden) {
+    }
+
     public record ReviewVisibilityRequest(@NotNull Boolean hidden) {
     }
 
