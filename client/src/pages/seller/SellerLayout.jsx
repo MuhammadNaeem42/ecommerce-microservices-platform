@@ -4,7 +4,7 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Skeleton from '@mui/material/Skeleton';
 import AccountBalanceWalletOutlined from '@mui/icons-material/AccountBalanceWalletOutlined';
-import CheckroomOutlined from '@mui/icons-material/CheckroomOutlined';
+import Inventory2Outlined from '@mui/icons-material/Inventory2Outlined';
 import InsightsOutlined from '@mui/icons-material/InsightsOutlined';
 import LocalShippingOutlined from '@mui/icons-material/LocalShippingOutlined';
 import OpenInNew from '@mui/icons-material/OpenInNew';
@@ -21,7 +21,7 @@ const NAV = [
   { to: '/seller/orders', label: 'Orders', icon: <LocalShippingOutlined /> },
   { to: '/seller/customers', label: 'Customers', icon: <PeopleOutlined /> },
   { to: '/seller/finance', label: 'Finance', icon: <AccountBalanceWalletOutlined /> },
-  { to: '/seller/products', label: 'Products', icon: <CheckroomOutlined /> },
+  { to: '/seller/products', label: 'Products', icon: <Inventory2Outlined /> },
   { to: '/seller/shop', label: 'Shop settings', icon: <SettingsOutlined /> },
 ];
 

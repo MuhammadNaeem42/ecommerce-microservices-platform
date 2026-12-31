@@ -10,6 +10,7 @@ import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import IconButton from '@mui/material/IconButton';
+import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Switch from '@mui/material/Switch';
 import Tab from '@mui/material/Tab';
@@ -38,12 +39,12 @@ import { srOnly, useToast } from './helpers';
 const KINDS = {
   departments: {
     singular: 'department',
-    help: 'Top-level sections of the store, shown in the menu bar. For example Women, Men, Kids.',
+    help: 'Top-level sections of the store, shown in the menu bar once something is on sale in them. For example Women, Men, Electronics, Home & Kitchen.',
     featuredHelp: null,
   },
   categories: {
     singular: 'category',
-    help: 'Types of product, shared across departments. For example Jeans, Jackets, Sneakers.',
+    help: 'Types of product, each under the departments you choose (none: every department). For example Phones under Electronics, Jeans under Women and Men.',
     featuredHelp: 'Featured categories appear on the home page under "Shop by category". Give them an image.',
   },
   brands: {
@@ -56,8 +57,12 @@ const KINDS = {
 function EntryDialog({ kind, entry, onClose, onSaved }) {
   const config = KINDS[kind];
   const [save, { error, isLoading }] = useSaveTaxonomyMutation();
+  const { data: departments = [] } = useGetTaxonomyQuery('departments', { skip: kind !== 'categories' });
   const { control, handleSubmit } = useForm({
-    defaultValues: { name: entry?.name ?? '', imageUrl: entry?.imageUrl ?? null, featured: entry?.featured ?? false, position: entry?.position ?? 0 },
+    defaultValues: {
+      name: entry?.name ?? '', imageUrl: entry?.imageUrl ?? null, featured: entry?.featured ?? false, position: entry?.position ?? 0,
+      ...(kind === 'categories' && { departmentIds: entry?.departmentIds ?? [] }),
+    },
   });
   const server = fieldErrors(error);
   const onSubmit = async (values) => {
@@ -75,6 +80,19 @@ function EntryDialog({ kind, entry, onClose, onSaved }) {
               <TextField {...field} label="Name" autoFocus fullWidth error={Boolean(fieldState.error || server.name)}
                 helperText={fieldState.error?.message ?? server.name ?? 'Shown to shoppers. The web address is made from it.'} />
             )} />
+          {kind === 'categories' && (
+            <Controller name="departmentIds" control={control}
+              render={({ field }) => (
+                <TextField select label="Departments" value={field.value} onChange={(e) => field.onChange(e.target.value)}
+                  helperText={server.departmentIds ?? 'Where products of this category are listed. Leave empty for every department.'}
+                  error={Boolean(server.departmentIds)}
+                  slotProps={{ select: { multiple: true, renderValue: (ids) => (ids.length
+                    ? departments.filter((d) => ids.includes(d.id)).map((d) => d.name).join(', ')
+                    : 'Every department'), displayEmpty: true } }}>
+                  {departments.map((d) => <MenuItem key={d.id} value={d.id}>{d.name}</MenuItem>)}
+                </TextField>
+              )} />
+          )}
           {kind !== 'departments' && (
             <Controller name="featured" control={control}
               render={({ field }) => (
@@ -147,6 +165,8 @@ function SizeGuideDialog({ category, onClose, onSaved }) {
 function TaxonomyTable({ kind, showToast }) {
   const config = KINDS[kind];
   const { data: entries = [], isLoading, error } = useGetTaxonomyQuery(kind);
+  const { data: departments = [] } = useGetTaxonomyQuery('departments', { skip: kind !== 'categories' });
+  const departmentNames = (ids) => departments.filter((d) => ids.includes(d.id)).map((d) => d.name).join(', ');
   const [remove, { isLoading: deleting, error: deleteError, reset: resetDelete }] = useDeleteTaxonomyMutation();
   const [editing, setEditing] = useState(null);
   const [deleting_, setDeleting] = useState(null);
@@ -183,6 +203,7 @@ function TaxonomyTable({ kind, showToast }) {
                 <TableCell>Name</TableCell>
                 <TableCell>Web address</TableCell>
                 {kind !== 'departments' && <TableCell>Home page</TableCell>}
+                {kind === 'categories' && <TableCell>Departments</TableCell>}
                 {kind === 'categories' && <TableCell>Size guide</TableCell>}
                 <TableCell align="right">Position</TableCell>
                 <TableCell align="right">Products</TableCell>
@@ -200,6 +221,11 @@ function TaxonomyTable({ kind, showToast }) {
                   </TableCell>
                   <TableCell sx={{ color: 'text.secondary' }}>{e.slug}</TableCell>
                   {kind !== 'departments' && <TableCell>{e.featured ? 'Featured' : ''}</TableCell>}
+                  {kind === 'categories' && (
+                    <TableCell sx={{ color: e.departmentIds?.length ? 'text.primary' : 'text.secondary' }}>
+                      {e.departmentIds?.length ? departmentNames(e.departmentIds) : 'Every department'}
+                    </TableCell>
+                  )}
                   {kind === 'categories' && (
                     <TableCell sx={{ color: e.sizeGuide ? 'text.primary' : 'text.secondary' }}>
                       {e.sizeGuide ? `${e.sizeGuide.rows.length} ${e.sizeGuide.rows.length === 1 ? 'size' : 'sizes'}` : 'None'}

@@ -17,7 +17,7 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import Add from '@mui/icons-material/Add';
 import SearchIcon from '@mui/icons-material/Search';
-import CheckroomOutlined from '@mui/icons-material/CheckroomOutlined';
+import Inventory2Outlined from '@mui/icons-material/Inventory2Outlined';
 import { useGetAdminProductsQuery, useGetTaxonomyQuery } from '../../api/catalogApi';
 import { errorMessage } from '../../api/api';
 import { useGetAdminSellerQuery } from '../../api/sellerApi';
@@ -87,7 +87,7 @@ export default function ProductsPage() {
       </Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{errorMessage(error)}</Alert>}
       {!isLoading && data?.total === 0 && !filtered ? (
-        <EmptyState icon={<CheckroomOutlined />} title="No products yet"
+        <EmptyState icon={<Inventory2Outlined />} title="No products yet"
           action={!setupMissing && <Button variant="contained" component={RouterLink} to="/admin/products/new">Add your first product</Button>}>
           Products you add here go on sale in the store as soon as you save them.
         </EmptyState>

@@ -921,10 +921,16 @@ class PaymentFlowTest {
                 .andExpect(jsonPath("$.received").value(false));
         mvc.perform(get("/internal/purchases/check?username=sam&productId=1").header("X-Internal-Api-Key", "internal-test-key"))
                 .andExpect(jsonPath("$.received").value(false));
-        // fully refunded: most likely sent back
+        // refunded afterwards (sent back, say): still received, so the customer can say why
         as(admin, post("/admin/orders/" + id + "/refunds").contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(jsonPath("$.paymentStatus").value("REFUNDED"));
         mvc.perform(get(url).header("X-Internal-Api-Key", "internal-test-key"))
+                .andExpect(jsonPath("$.received").value(true));
+        // cancelled before it was sent: never received
+        long cancelled = cashOrder(token("jane", "USER"), "[{\"productId\":2,\"quantity\":1}]");
+        as(admin, post("/admin/orders/" + cancelled + "/cancel").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/internal/purchases/check?username=jane&productId=2").header("X-Internal-Api-Key", "internal-test-key"))
                 .andExpect(jsonPath("$.received").value(false));
     }
 }

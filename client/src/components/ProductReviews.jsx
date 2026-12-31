@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useLocation } from 'react-router';
 import { useSelector } from 'react-redux';
 import Alert from '@mui/material/Alert';
@@ -91,12 +91,30 @@ function ReviewForm({ productId, existing, onDone }) {
   );
 }
 
-function YourReview({ productId }) {
+function YourReview({ productId, openForm }) {
   const user = useSelector(selectUser);
   const location = useLocation();
   const { data: mine, isLoading } = useGetMyReviewQuery(productId, { skip: !user });
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState(null);
+  const opened = useRef(false);
+  const scrollToForm = useRef(false);
+  const formBox = useRef(null);
+  // arriving from "Write a review" on an order: the form is open and in view
+  useEffect(() => {
+    if (openForm && mine?.canReview && !opened.current) {
+      opened.current = true;
+      scrollToForm.current = true;
+      setEditing(true);
+    }
+  }, [openForm, mine]);
+  useEffect(() => {
+    if (!editing || !scrollToForm.current) return undefined;
+    scrollToForm.current = false;
+    // after the page has laid out, so the whole form ends up on screen
+    const timer = setTimeout(() => formBox.current?.scrollIntoView?.({ block: 'center' }), 150);
+    return () => clearTimeout(timer);
+  }, [editing]);
 
   if (!user) {
     return (
@@ -108,8 +126,11 @@ function YourReview({ productId }) {
   }
   if (isLoading || !mine) return null;
   if (editing) {
-    return <ReviewForm productId={productId} existing={mine.review}
-      onDone={(message) => { setEditing(false); setNotice(message); }} />;
+    return (
+      <Box ref={formBox}>
+        <ReviewForm productId={productId} existing={mine.review} onDone={(message) => { setEditing(false); setNotice(message); }} />
+      </Box>
+    );
   }
   return (
     <Box>
@@ -126,7 +147,7 @@ function YourReview({ productId }) {
 }
 
 /** Ratings summary, the customer's own review, and the visible reviews. */
-export default function ProductReviews({ productId }) {
+export default function ProductReviews({ productId, openForm = false }) {
   const [sort, setSort] = useState('newest');
   const [pages, setPages] = useState(1);
   const { data, isLoading, isFetching, error } = useGetReviewsQuery({ productId, sort, page: 0, size: PAGE * pages });
@@ -158,7 +179,7 @@ export default function ProductReviews({ productId }) {
             ) : (
               <Typography sx={{ color: 'text.secondary', mb: 1 }}>No reviews yet.</Typography>
             )}
-            <Box sx={{ mt: 3 }}><YourReview productId={productId} /></Box>
+            <Box sx={{ mt: 3 }}><YourReview productId={productId} openForm={openForm} /></Box>
           </Box>
 
           {data.total > 0 && (

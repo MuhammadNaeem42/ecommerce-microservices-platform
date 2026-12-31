@@ -7,6 +7,11 @@ export const reviewsApi = api.injectEndpoints({
       query: ({ productId, ...params }) => `reviews/products/${productId}/reviews${toQuery(params)}`,
       providesTags: (_r, _e, { productId }) => [{ type: 'Reviews', id: productId }],
     }),
+    /** The signed-in customer's reviews of some products (their orders page). */
+    getMyReviews: build.query({
+      query: (productIds) => `reviews/reviews/mine?productIds=${productIds.join(',')}`,
+      providesTags: ['Reviews'],
+    }),
     getMyReview: build.query({
       query: (productId) => `reviews/products/${productId}/reviews/mine`,
       providesTags: (_r, _e, productId) => [{ type: 'Reviews', id: `mine-${productId}` }],
@@ -39,6 +44,6 @@ export const reviewsApi = api.injectEndpoints({
 });
 
 export const {
-  useGetReviewsQuery, useGetMyReviewQuery, useSaveReviewMutation, useDeleteMyReviewMutation,
+  useGetReviewsQuery, useGetMyReviewQuery, useGetMyReviewsQuery, useSaveReviewMutation, useDeleteMyReviewMutation,
   useGetAdminReviewsQuery, useSetReviewHiddenMutation, useDeleteReviewMutation,
 } = reviewsApi;

@@ -15,9 +15,12 @@ import java.util.Set;
 @RequestMapping("/internal/purchases")
 public class InternalPurchaseController {
 
-    /** Fully refunded orders do not count: the item was most likely sent back. */
-    private static final Set<PaymentStatus> KEPT = EnumSet.of(PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED,
-            PaymentStatus.CASH_DUE);
+    /**
+     * Orders that were placed. What counts is that the customer's package was delivered: a refund afterwards (the
+     * item sent back) doesn't take that away, and someone who returned a product can say why.
+     */
+    private static final Set<PaymentStatus> PLACED = EnumSet.of(PaymentStatus.PAID, PaymentStatus.PARTIALLY_REFUNDED,
+            PaymentStatus.CASH_DUE, PaymentStatus.REFUNDED);
 
     public record PurchaseCheck(boolean received) {
     }
@@ -30,6 +33,6 @@ public class InternalPurchaseController {
 
     @GetMapping("/check")
     public PurchaseCheck check(@RequestParam String username, @RequestParam Long productId) {
-        return new PurchaseCheck(orders.hasReceived(username, productId, KEPT));
+        return new PurchaseCheck(orders.hasReceived(username, productId, PLACED));
     }
 }

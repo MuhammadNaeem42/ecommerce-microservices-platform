@@ -278,14 +278,29 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
 - **Upgrading**: the seller service no longer uses MongoDB. `docker compose up -d --remove-orphans` stops the old
   MongoDB container, and `docker volume ls` shows its `mongo-data` volume, which can be removed by hand.
 
+### All kinds of products
+
+- **Departments** are the store's sections (for example Women, Men, Electronics, Home & Kitchen) and
+  **categories** the types of product. Each category belongs to the departments chosen for it in **Admin →
+  Catalog setup** (none: every department), so a product form only offers the categories of the chosen
+  department, and the catalog refuses a product filed under a category of another department.
+- The storefront's menu shows a department once something is on sale in it, so a new department never leads
+  shoppers to an empty page.
+- **Brands**: on the product form (admins' and sellers') the brand can be picked or typed. A brand the store
+  doesn't have yet is added when the product is saved (an existing one of the same name is reused, whatever the
+  case); admins can rename brands or remove unused ones in Catalog setup.
+- Sizes and colours are optional, so the same form suits clothes, electronics, groceries or books.
+
 ### Saved items, reviews and discount codes
 
 - **Saved items**: signed-in customers tap the heart on a product to keep it on their Saved page (up to 200).
   The list shows live prices and stock; hidden products drop off until they are shown again, and deleted
   products are removed.
-- **Reviews**: a customer can rate (1 to 5 stars) and review a product once an order containing it has been
-  delivered and not fully refunded; review-service asks the order service before accepting a review. One
-  review per customer and product, which they can edit or delete. Reviews show the reviewer's first name and
+- **Reviews**: a customer can rate (1 to 5 stars) and review a product once a package containing it has been
+  delivered to them (a refund afterwards doesn't take that away: someone who sent a product back can say why);
+  review-service asks the order service before accepting a review. Each delivered item on the customer's order
+  page has **Write a review** (or their stars and **Edit your review**), which opens the form on the product
+  page. One review per customer and product, which they can edit or delete. Reviews show the reviewer's first name and
   last initial, never the username. Admins can hide a review (it stops counting in the rating) or delete it.
   Products can be sorted by **Top rated**.
 - **Discount codes**: admins create percentage or fixed-amount codes with an optional minimum spend, last
@@ -404,7 +419,8 @@ restocking it once, the last one cancelling the order, sellers seeing only their
 change nothing, returns holding earnings, refunds and reversals, bank numbers encrypted at rest, payouts asked for,
 cancelled, rejected and paid with their emails, monthly statements and a formula-safe CSV), returns (the
 window, quantities, approval, refunds that are never sent twice, restocking only what the order took), verified-buyer
-reviews and moderation, saved items, discount code limits and holds, and the retries between services (order
+reviews and moderation (also after a refund, and which items a customer has reviewed), categories per department
+and brands added by name, saved items, discount code limits and holds, and the retries between services (order
 events, ratings, product deletions).
 
 ## API overview
@@ -422,7 +438,7 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `GET|PUT|DELETE /seller/products/{id}`, `GET /seller/departments|categories|brands`, `POST /seller/uploads`;
   admin: CRUD on `/admin/departments|categories|brands|products|banners` (`/admin/products?seller=` `store`,
   `shops` or a shop's id), `PUT /admin/categories/{id}/size-guide`, `GET /admin/inventory`, `POST /admin/uploads`
-- **Reviews** `GET /api/reviews/products/{id}/reviews`; signed in: `GET|PUT|DELETE /products/{id}/reviews/mine`;
+- **Reviews** `GET /api/reviews/products/{id}/reviews`; signed in: `GET|PUT|DELETE /products/{id}/reviews/mine`, `GET /reviews/mine?productIds=` (which of these you reviewed);
   admin: `GET /admin/reviews`, `PATCH|DELETE /admin/reviews/{id}`
 - **Saved items** (signed in) `GET /api/wishlist/items`, `PUT|DELETE /items/{productId}`
 - **Discounts** `POST /api/discounts/check`; admin: `GET|POST /admin/discounts`, `PUT|DELETE /admin/discounts/{id}`

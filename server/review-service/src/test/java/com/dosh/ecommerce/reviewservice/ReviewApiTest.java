@@ -179,6 +179,21 @@ class ReviewApiTest {
     }
 
     @Test
+    void customersSeeWhichOfTheirItemsTheyReviewed() throws Exception {
+        mvc.perform(get("/reviews/mine").param("productIds", "4")).andExpect(status().isUnauthorized());
+        write(jane, DRESS, "{\"rating\":4,\"body\":\"Lovely linen\"}").andExpect(status().isOk());
+        write(sam, DRESS, "{\"rating\":2}").andExpect(status().isOk());
+        as(jane, get("/reviews/mine").param("productIds", DRESS + ", " + SKIRT + ",,"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].productId").value(DRESS))
+                .andExpect(jsonPath("$[0].rating").value(4))
+                .andExpect(jsonPath("$[0].hidden").value(false));
+        as(jane, get("/reviews/mine").param("productIds", "")).andExpect(jsonPath("$.length()").value(0));
+        as(jane, get("/reviews/mine").param("productIds", "4,abc")).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void ratingsTheCatalogMissedAreSentAgain() throws Exception {
         when(catalog.sendRating(any(), any(), anyInt())).thenReturn(false);
         write(jane, DRESS, "{\"rating\":4}").andExpect(status().isOk());

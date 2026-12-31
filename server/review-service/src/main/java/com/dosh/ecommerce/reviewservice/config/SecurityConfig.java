@@ -35,7 +35,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers("/internal/**").hasRole("INTERNAL")
                         .requestMatchers("/admin/**").hasRole("ADMIN")
-                        .requestMatchers("/products/*/reviews/mine").authenticated()
+                        .requestMatchers("/products/*/reviews/mine", "/reviews/mine").authenticated()
                         .requestMatchers(HttpMethod.GET, "/products/*/reviews").permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().denyAll())

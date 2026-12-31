@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -17,6 +18,8 @@ public interface ReviewRepository extends JpaRepository<ProductReview, Long>, Jp
     Page<ProductReview> findByProductIdAndHiddenFalse(Long productId, Pageable pageable);
 
     Optional<ProductReview> findByProductIdAndUsername(Long productId, String username);
+
+    List<ProductReview> findByUsernameAndProductIdIn(String username, Collection<Long> productIds);
 
     /** [rating, count] of the visible reviews of a product. */
     @Query("select r.rating, count(r) from ProductReview r where r.productId = :id and r.hidden = false group by r.rating")

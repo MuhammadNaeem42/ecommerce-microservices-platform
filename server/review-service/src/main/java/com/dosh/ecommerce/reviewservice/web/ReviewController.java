@@ -1,5 +1,7 @@
 package com.dosh.ecommerce.reviewservice.web;
 
+import java.util.List;
+
 import com.dosh.ecommerce.reviewservice.dto.ReviewDtos.*;
 import com.dosh.ecommerce.reviewservice.service.ReviewService;
 import jakarta.validation.Valid;
@@ -24,6 +26,12 @@ public class ReviewController {
     }
 
     /** Whether the signed-in customer may review the product, and their review if they wrote one. */
+    /** The signed-in customer's reviews of these products (comma-separated ids), for "Write a review" on their orders. */
+    @GetMapping("/reviews/mine")
+    public List<MyReview> mineOf(@RequestParam String productIds, Authentication auth) {
+        return reviews.mine(auth.getName(), productIds);
+    }
+
     @GetMapping("/products/{productId}/reviews/mine")
     public ReviewEligibility mine(@PathVariable Long productId, Authentication auth) {
         return reviews.eligibility(productId, auth.getName());

@@ -69,7 +69,7 @@ public class SellerCatalogController {
 
     /** The departments, categories and brands a product can be filed under (the store sets these up). */
     @GetMapping("/{kind:departments|categories|brands}")
-    public List<Ref> choices(@PathVariable String kind) {
+    public List<Choice> choices(@PathVariable String kind) {
         return catalog.choices(switch (kind) {
             case "departments" -> Kind.DEPARTMENT;
             case "categories" -> Kind.CATEGORY;

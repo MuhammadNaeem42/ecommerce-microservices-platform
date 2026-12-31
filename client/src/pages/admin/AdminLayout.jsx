@@ -1,7 +1,7 @@
 import { Outlet } from 'react-router';
 import { useSelector } from 'react-redux';
 import InsightsOutlined from '@mui/icons-material/InsightsOutlined';
-import CheckroomOutlined from '@mui/icons-material/CheckroomOutlined';
+import Inventory2Outlined from '@mui/icons-material/Inventory2Outlined';
 import CategoryOutlined from '@mui/icons-material/CategoryOutlined';
 import ViewCarouselOutlined from '@mui/icons-material/ViewCarouselOutlined';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
@@ -22,7 +22,7 @@ const NAV = [
   { to: '/admin', label: 'Dashboard', icon: <InsightsOutlined />, end: true },
   { to: '/admin/orders', label: 'Orders', icon: <ReceiptLongOutlined /> },
   { to: '/admin/returns', label: 'Returns', icon: <AssignmentReturnOutlined /> },
-  { to: '/admin/products', label: 'Products', icon: <CheckroomOutlined /> },
+  { to: '/admin/products', label: 'Products', icon: <Inventory2Outlined /> },
   { to: '/admin/sellers', label: 'Sellers', icon: <StoreMallDirectoryOutlined /> },
   { to: '/admin/finance', label: 'Finance', icon: <AccountBalanceWalletOutlined /> },
   { to: '/admin/catalog', label: 'Catalog setup', icon: <CategoryOutlined /> },
