@@ -276,6 +276,12 @@ public class AdminCatalogService {
         product.setPrice(r.price());
         product.setImages(r.images().stream().map(String::trim).toList());
         product.setActive(r.active());
+        Seller seller = product.getSeller();
+        if (seller != null && !seller.isSelling()) {
+            // hidden while the shop isn't selling. On holiday the seller's form shows what they want on sale once
+            // they are back; a suspended shop's products come back as they were (they can't be put on sale meanwhile).
+            product.holdForShop(seller.isActive() ? r.active() : product.isPausedWithShop() || r.active());
+        }
         applyVariants(product, r);
     }
 
@@ -474,7 +480,7 @@ public class AdminCatalogService {
                         v.getStock(), v.getSoldCount())).toList(),
                 p.getId() == null ? 0 : alerts.countByProductIdAndNotifiedAtIsNull(p.getId()),
                 p.getSeller() == null ? null : new SellerView(p.getSeller().getId(), p.getSeller().getName(),
-                        p.getSeller().getSlug(), p.getSeller().isActive(), p.isPausedWithShop()));
+                        p.getSeller().getSlug(), p.getSeller().isActive(), p.isPausedWithShop(), p.getSeller().isOnHoliday()));
     }
 
     private static String blankToNull(String s) {

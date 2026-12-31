@@ -86,6 +86,10 @@ public class PayoutService {
         if (!"APPROVED".equals(shop.status())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Payouts are paused while your shop is suspended.");
         }
+        if (!shop.verified()) {
+            throw new ApiException(HttpStatus.FORBIDDEN,
+                    "Verify your shop to be paid out: send your identity documents from Shop settings.");
+        }
         SellerWallet wallet = wallets.lockById(shop.id())
                 .orElseThrow(() -> new ApiException(HttpStatus.CONFLICT, "Nothing is available to pay out yet."));
         PayoutAccount account = accounts.findById(shop.id())

@@ -34,7 +34,7 @@ public final class CatalogDtos {
     public record ProductDetail(Long id, String name, String description, BigDecimal price, List<String> images,
                                 Ref brand, Ref department, Ref category, int stock, boolean inStock,
                                 boolean active, List<ProductCard> related, BigDecimal rating, int reviewCount,
-                                List<VariantView> variants, SizeGuide sizeGuide, Ref seller) {
+                                List<VariantView> variants, SizeGuide sizeGuide, Ref seller, boolean sellerVerified) {
     }
 
     /** A category's size chart: column headings, then one row per size. */
@@ -202,9 +202,9 @@ public final class CatalogDtos {
 
     /**
      * The marketplace shop selling a product. open: approved and not suspended. pausedWithShop: hidden only because
-     * the shop is suspended, so it comes back when the shop is reinstated.
+     * the shop is suspended or on holiday, so it comes back when the shop is back. onHoliday: the seller is away.
      */
-    public record SellerView(Long id, String name, String slug, boolean open, boolean pausedWithShop) {
+    public record SellerView(Long id, String name, String slug, boolean open, boolean pausedWithShop, boolean onHoliday) {
     }
 
     /**
@@ -220,7 +220,10 @@ public final class CatalogDtos {
             @NotBlank @Size(max = 100) String ownerUsername,
             @NotBlank @Size(max = 60) String name,
             @NotBlank @Size(max = 70) @Pattern(regexp = "[a-z0-9]+(-[a-z0-9]+)*") String slug,
-            boolean active) {
+            boolean active,
+            /** On holiday: products hidden until it is back (the seller can still change them). */
+            Boolean onHoliday,
+            Boolean verified) {
     }
 
     public record BannerRequest(

@@ -16,7 +16,9 @@ public class CatalogClient {
 
     private static final Logger log = LoggerFactory.getLogger(CatalogClient.class);
 
-    public record SellerUpdate(String ownerUsername, String name, String slug, boolean active) {
+    /** active: approved (not suspended). onHoliday: its products are hidden until the seller is back. */
+    public record SellerUpdate(String ownerUsername, String name, String slug, boolean active, boolean onHoliday,
+                               boolean verified) {
     }
 
     private final RestClient rest;

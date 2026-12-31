@@ -20,8 +20,9 @@ public class SellerClient {
 
     private static final Logger log = LoggerFactory.getLogger(SellerClient.class);
 
-    /** status: PENDING, APPROVED, REJECTED or SUSPENDED. */
-    public record Shop(Long id, String name, String slug, String status, String ownerUsername, String contactEmail) {
+    /** status: PENDING, APPROVED, REJECTED or SUSPENDED. verified: the store has checked its identity documents. */
+    public record Shop(Long id, String name, String slug, String status, String ownerUsername, String contactEmail,
+                       boolean verified) {
         /** Shops that have sold here: approved ones, and suspended ones (still owed what they earned). */
         public boolean hasAccount() {
             return "APPROVED".equals(status) || "SUSPENDED".equals(status);

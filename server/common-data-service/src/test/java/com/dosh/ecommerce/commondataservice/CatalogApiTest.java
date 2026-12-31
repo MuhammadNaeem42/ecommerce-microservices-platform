@@ -357,6 +357,48 @@ class CatalogApiTest {
         return as(token, request.contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
+    private void shopState(long id, String owner, String name, String slug, boolean holiday, boolean verified) throws Exception {
+        mvc.perform(put("/internal/sellers/" + id).header("X-Internal-Api-Key", "internal-test-key")
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"ownerUsername":"%s","name":"%s","slug":"%s","active":true,"onHoliday":%s,"verified":%s}"""
+                        .formatted(owner, name, slug, holiday, verified)))
+                .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void aShopOnHolidayHidesItsProductsButCanStillChangeThem() throws Exception {
+        long women = taxonomy("departments", "Women", false);
+        long mugs = taxonomy("categories", "Mugs", false);
+        long acme = taxonomy("brands", "Acme", false);
+        shopState(6, "jane", "Jane's Mugs", "janes-mugs", false, false);
+        long mug = ((Number) JsonPath.read(as(user, post("/seller/products").contentType(MediaType.APPLICATION_JSON)
+                .content(productJson("Holiday Mug", acme, women, mugs, "12.00", true))).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+        mvc.perform(get("/products/" + mug)).andExpect(status().isOk()).andExpect(jsonPath("$.sellerVerified").value(false));
+
+        // on holiday: hidden from shoppers
+        shopState(6, "jane", "Jane's Mugs", "janes-mugs", true, false);
+        mvc.perform(get("/products/" + mug)).andExpect(status().isNotFound());
+        // the seller can still change products; what they save stays hidden until they are back
+        as(user, put("/seller/products/" + mug).contentType(MediaType.APPLICATION_JSON)
+                .content(productJson("Holiday Mug, glazed", acme, women, mugs, "14.00", true))).andExpect(status().isOk());
+        long newOne = ((Number) JsonPath.read(as(user, post("/seller/products").contentType(MediaType.APPLICATION_JSON)
+                .content(productJson("New Mug", acme, women, mugs, "9.00", true))).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+        long hidden = ((Number) JsonPath.read(as(user, post("/seller/products").contentType(MediaType.APPLICATION_JSON)
+                .content(productJson("Hidden Mug", acme, women, mugs, "9.00", false))).andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+        mvc.perform(get("/products/" + newOne)).andExpect(status().isNotFound());
+        mvc.perform(get("/products")).andExpect(jsonPath("$.total").value(0));
+
+        // back, and verified: on sale again (but not what the seller hid themselves)
+        shopState(6, "jane", "Jane's Mugs", "janes-mugs", false, true);
+        mvc.perform(get("/products/" + mug)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Holiday Mug, glazed"))
+                .andExpect(jsonPath("$.sellerVerified").value(true));
+        mvc.perform(get("/products/" + newOne)).andExpect(status().isOk());
+        mvc.perform(get("/products/" + hidden)).andExpect(status().isNotFound());
+    }
+
     @Test
     void storesSellAllKindsOfGoodsWithCategoriesPerDepartment() throws Exception {
         long women = taxonomy("departments", "Women", false);

@@ -133,7 +133,12 @@ public final class NotificationDtos {
                                @Size(max = 60) String option, @Min(0) int stock) {
     }
 
-    public enum SellerEvent { APPLIED, APPROVED, REJECTED, SUSPENDED, REINSTATED }
+    /**
+     * APPLIED and VERIFICATION_SUBMITTED go to the store's admins; the others to the seller. VERIFIED and
+     * VERIFICATION_REJECTED: the store's decision on the shop's identity documents.
+     */
+    public enum SellerEvent { APPLIED, APPROVED, REJECTED, SUSPENDED, REINSTATED, VERIFICATION_SUBMITTED, VERIFIED,
+        VERIFICATION_REJECTED }
 
     /**
      * News about a marketplace shop. APPLIED goes to one of the store's admins; the others go to the seller's contact

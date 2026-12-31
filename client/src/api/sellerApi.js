@@ -17,6 +17,39 @@ export const sellerApi = api.injectEndpoints({
       invalidatesTags: ['MyShop', 'Shops'],
     }),
 
+    /** The shop page's logo, banner and policies. */
+    saveShopProfile: build.mutation({
+      query: (body) => ({ url: 'seller/sellers/me/profile', method: 'PUT', body }),
+      invalidatesTags: ['MyShop', 'Shops'],
+    }),
+    /** Going on holiday, or changing its date and message: products are hidden until the seller is back. */
+    startHoliday: build.mutation({
+      query: (body) => ({ url: 'seller/sellers/me/holiday', method: 'PUT', body }),
+      invalidatesTags: ['MyShop', 'Shops'],
+    }),
+    endHoliday: build.mutation({
+      query: () => ({ url: 'seller/sellers/me/holiday', method: 'DELETE' }),
+      invalidatesTags: ['MyShop', 'Shops'],
+    }),
+    /** A verification document (PDF, JPEG or PNG, at most 10 MB), kept privately. */
+    uploadShopDocument: build.mutation({
+      query: ({ file, kind }) => {
+        const body = new FormData();
+        body.append('file', file);
+        body.append('kind', kind);
+        return { url: 'seller/sellers/me/documents', method: 'POST', body };
+      },
+      invalidatesTags: ['MyShop'],
+    }),
+    deleteShopDocument: build.mutation({
+      query: (id) => ({ url: `seller/sellers/me/documents/${id}`, method: 'DELETE' }),
+      invalidatesTags: ['MyShop'],
+    }),
+    submitVerification: build.mutation({
+      query: () => ({ url: 'seller/sellers/me/verification', method: 'POST' }),
+      invalidatesTags: ['MyShop', 'AdminSellers'],
+    }),
+
     // ---- shop pages ----
     getShop: build.query({ query: (slug) => `seller/shops/${encodeURIComponent(slug)}`, providesTags: ['Shops'] }),
 
@@ -82,6 +115,8 @@ export const {
   useGetSellerOrdersQuery, useGetSellerOrderCountsQuery, useGetSellerOrderQuery, useSellerOrderActionMutation,
   useGetSellerCustomersQuery, useGetSellerSalesQuery,
   useGetAdminSellersQuery, useGetAdminSellerCountsQuery, useGetAdminSellerQuery, useDecideSellerMutation,
+  useSaveShopProfileMutation, useStartHolidayMutation, useEndHolidayMutation, useUploadShopDocumentMutation,
+  useDeleteShopDocumentMutation, useSubmitVerificationMutation,
 } = sellerApi;
 
 /** ": the reason." after a sentence, with a full stop unless the admin wrote one; just "." without a reason. */
@@ -93,4 +128,20 @@ export const SHOP_STATUS = {
   APPROVED: { label: 'Open', admin: 'Open', color: 'success' },
   REJECTED: { label: 'Not approved', admin: 'Rejected', color: 'default' },
   SUSPENDED: { label: 'Paused by the store', admin: 'Suspended', color: 'error' },
+};
+
+/** A shop's identity check, for its seller and for the store's admins. */
+export const VERIFICATION = {
+  NONE: { label: 'Not verified', color: 'default' },
+  SUBMITTED: { label: 'Being checked', color: 'warning' },
+  VERIFIED: { label: 'Verified', color: 'success' },
+  REJECTED: { label: 'Needs changes', color: 'error' },
+};
+
+/** What a verification document is. */
+export const DOCUMENT_KINDS = {
+  IDENTITY: 'Identity document (ID card or passport)',
+  BUSINESS_REGISTRATION: 'Business registration',
+  ADDRESS_PROOF: 'Proof of address',
+  OTHER: 'Other',
 };

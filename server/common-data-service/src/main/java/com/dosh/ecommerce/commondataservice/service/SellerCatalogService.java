@@ -36,18 +36,22 @@ public class SellerCatalogService {
         this.cache = cache;
     }
 
-    /** Stores the shop's current details; hides its products when it closes and shows them again when it reopens. */
+    /**
+     * Stores the shop's current details; hides its products when it stops selling (closed, or on holiday) and shows
+     * them again when it is back.
+     */
     public void sync(Long id, SellerUpdate update) {
         Seller seller = sellers.findById(id).orElseGet(() -> new Seller(id));
-        boolean wasOpen = seller.isActive();
-        if (!seller.update(update.ownerUsername(), update.name(), update.slug(), update.active())) {
+        boolean wasSelling = seller.isSelling();
+        if (!seller.update(update.ownerUsername(), update.name(), update.slug(), update.active(),
+                Boolean.TRUE.equals(update.onHoliday()), Boolean.TRUE.equals(update.verified()))) {
             return;
         }
         sellers.save(seller);
         Instant now = Instant.now();
-        if (wasOpen && !update.active()) {
+        if (wasSelling && !seller.isSelling()) {
             products.pauseForSeller(id, now);
-        } else if (!wasOpen && update.active()) {
+        } else if (!wasSelling && seller.isSelling()) {
             products.resumeForSeller(id, now);
         }
         cache.invalidate();

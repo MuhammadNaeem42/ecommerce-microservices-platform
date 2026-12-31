@@ -273,6 +273,22 @@ class NotificationApiTest {
         internal("/internal/emails/seller", sellerEmail("shop-4-5-CLOSED", "jane@example.com", "CLOSED", null))
                 .andExpect(status().isBadRequest());
         assertThat(emails.count()).isEqualTo(5);
+
+        // identity documents: the admins are asked to check them; the seller hears the outcome
+        internal("/internal/emails/seller", sellerEmail("shop-4-docs-1-ab", "boss@example.com", "VERIFICATION_SUBMITTED", null))
+                .andExpect(status().isAccepted());
+        EmailMessage check = emails.findByDedupeKey("shop-4-docs-1-ab").orElseThrow();
+        assertThat(check.getKind()).isEqualTo(EmailKind.SELLER_VERIFICATION_SUBMITTED);
+        assertThat(check.getSubject()).isEqualTo("Documents to check: Noir <Coffee>");
+        assertThat(check.getTextBody()).contains("https://shop.example.test/admin/sellers/4");
+        internal("/internal/emails/seller", sellerEmail("shop-4-v1-VERIFICATION_REJECTED", "jane@example.com",
+                "VERIFICATION_REJECTED", "The ID card is blurred")).andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("shop-4-v1-VERIFICATION_REJECTED").orElseThrow().getTextBody())
+                .contains("Reason: The ID card is blurred", "https://shop.example.test/seller/shop");
+        internal("/internal/emails/seller", sellerEmail("shop-4-v2-VERIFIED", "jane@example.com", "VERIFIED", null))
+                .andExpect(status().isAccepted());
+        assertThat(emails.findByDedupeKey("shop-4-v2-VERIFIED").orElseThrow().getSubject())
+                .isEqualTo("Your shop Noir <Coffee> is verified");
     }
 
     private static final String KETTLE = "{\"name\":\"Pour-over <kettle>\",\"brand\":\"Noir\",\"quantity\":1,"

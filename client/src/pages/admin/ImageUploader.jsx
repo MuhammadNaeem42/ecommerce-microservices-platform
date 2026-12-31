@@ -22,7 +22,8 @@ const MAX_BYTES = 5 * 1024 * 1024;
  * Uploads images to the catalog service and keeps their URLs in order. With max=1 it behaves as a single
  * image picker. The first image is the one shoppers see on product cards. seller: upload as a marketplace seller.
  */
-export default function ImageUploader({ value = [], onChange, max = 8, ratio = '4 / 5', label = 'Images', error, seller = false }) {
+export default function ImageUploader({ value = [], onChange, max = 8, ratio = '4 / 5', label = 'Images', error, seller = false,
+  columns = 'repeat(auto-fill, minmax(120px, 1fr))' }) {
   const input = useRef(null);
   const [upload] = useUploadImageMutation();
   const [uploading, setUploading] = useState(0);
@@ -65,7 +66,7 @@ export default function ImageUploader({ value = [], onChange, max = 8, ratio = '
   return (
     <Box>
       <Typography variant="subtitle1" sx={{ mb: 1 }}>{label}</Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 1.5 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: columns, gap: 1.5 }}>
         {value.map((url, i) => (
           <Box key={url} sx={{ position: 'relative' }}>
             <ProductImage src={url} alt={`Image ${i + 1}`} ratio={ratio} sx={{ borderRadius: 1, border: 1, borderColor: 'divider' }} />

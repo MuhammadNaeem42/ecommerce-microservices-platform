@@ -37,7 +37,7 @@ when an order is placed.
 | `recommendation-service` | 9140 | MySQL `recommendation_db` | "Customers also bought", learned from placed orders |
 | `notification-service` | 9150 | MySQL `notification_db` | Emails to customers (orders, returns, password reset links), sellers and staff, with retries and an admin log |
 | `search-suggestion-service` | 10000 | in memory | Type-ahead suggestions, rebuilt from the catalog every 10 seconds |
-| `seller-account-service` | 7500 | MySQL `seller_db` | Marketplace shops: applications, approval and suspension, shop pages |
+| `seller-account-service` | 7500 | MySQL `seller_db`, private disk volume | Marketplace shops: applications, approval and suspension, shop pages, holidays, identity verification documents |
 | `finance-service` | 9160 | MySQL `finance_db` | Marketplace money: commission rates, each shop's balance (a ledger), bank details, payouts and statements |
 
 **Each service owns its data.** Every service has its own database and its own MySQL user, which can reach
@@ -249,6 +249,22 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
 - **Upgrading orders**: on its first start, payment-service gives each existing order one package (the store's),
   at its current step, so older orders keep working.
 
+### Shop pages, holidays and verification
+
+- **Shop page**: in **Shop settings** a seller adds a logo, a banner and their shipping and return policies, shown on
+  their shop page.
+- **Holiday mode**: a seller going away picks the day they are back (optional) and a message for shoppers. Their
+  products are hidden from the store until then and the shop page says why; the shop opens again by itself on that
+  day (in `STORE_TIME_ZONE`), or when the seller says they are back. Orders already placed still need sending, and
+  the seller can keep changing their products: what they leave "For sale" goes back on sale with them.
+- **Verification**: a seller sends identity documents (an ID card or passport, and optionally a business
+  registration or proof of address: PDF, JPEG or PNG up to 10 MB, recognised by their content) and sends them for
+  checking. The files are kept in seller-account-service's own private volume (`seller-documents`), never served by
+  the web server: only the shop's owner and the store's admins can open them, as downloads. The admins are emailed,
+  open the documents in **Admin → Sellers**, and verify the shop or send the documents back with a reason (the seller
+  is emailed either way). Verified shops get a **Verified seller** badge on their shop page and beside "Sold by", and
+  only verified shops can be paid out.
+
 ### Marketplace money
 
 - **Commission**: the store keeps a share of each item's price when a shop's package is delivered. Admins set a
@@ -265,7 +281,7 @@ account can have on the way, `COD_MAX_ORDER_TOTAL` caps the order total and `COD
   are reversed by new ones.
 - **On hold, then available**: a package's earnings can be paid out once the return window (`RETURN_WINDOW_DAYS`)
   after delivery is over, and not while a return of its items is open.
-- **Payouts**: a shop adds its bank account (the number is stored encrypted with `FINANCE_DATA_KEY`) and asks for
+- **Payouts**: a verified shop adds its bank account (the number is stored encrypted with `FINANCE_DATA_KEY`) and asks for
   part or all of what is available (at least `PAYOUT_MINIMUM`, one request at a time). The amount leaves its
   balance at once. The admins are emailed, send the money by bank transfer and record it with the transfer's
   reference in **Admin → Finance**, or reject it with a reason, which puts the money back. The shop is emailed
@@ -462,7 +478,11 @@ Paths as seen by the browser (nginx adds the `/api/<service>` prefix).
   `GET /admin/returns/{id}`, `POST /admin/returns/{id}/approve|reject|refund`
 - **Sellers** `GET /api/seller/shops/{shop}`; signed in: `GET|POST|PUT /api/seller/sellers/me` (your shop, apply
   or apply again, edit); admin: `GET /api/seller/admin/sellers` (`status`, `q`), `GET /admin/sellers/counts`,
-  `GET /admin/sellers/{id}`, `POST /admin/sellers/{id}/approve|reject|suspend|reinstate`
+  `GET /admin/sellers/{id}`, `POST /admin/sellers/{id}/approve|reject|suspend|reinstate`; shop page, holiday and
+  verification (signed in, your shop): `PUT /sellers/me/profile`, `PUT|DELETE /sellers/me/holiday`,
+  `POST /sellers/me/documents` (multipart `file`, `kind`), `DELETE /sellers/me/documents/{id}`,
+  `GET /sellers/me/documents/{id}/file`, `POST /sellers/me/verification`; admin: `POST /admin/sellers/{id}/verify`,
+  `POST /admin/sellers/{id}/verification/reject`, `GET /admin/sellers/{id}/documents/{documentId}/file`
 - **Finance** sellers (signed in, own shop only): `GET /api/finance/seller/finance` (balance and rates),
   `GET /seller/finance/entries` (`type`), `GET /seller/finance/statement?month=` and `/statement.csv`,
   `PUT /seller/finance/bank-account`, `GET|POST /seller/finance/payouts`, `POST /seller/finance/payouts/{id}/cancel`;

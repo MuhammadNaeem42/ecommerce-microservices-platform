@@ -34,6 +34,7 @@ import { PackageChip } from '../../components/StatusChip';
 import { STORE_NAME } from '../../config';
 import { palette } from '../../theme';
 import { money, shortDate } from '../../utils/format';
+import { HolidaySettings, ShopPageSettings, VerificationSettings } from './ShopProfileSections';
 import { PageHeader, StatTile } from '../admin/common';
 import { useDebounced, useToast } from '../admin/helpers';
 import ShopForm from './ShopForm';
@@ -48,6 +49,27 @@ function PausedNotice({ shop }) {
       The store has paused your shop{withReason(shop.statusNote)} Shoppers can't see your products
       and you can't change them until it's reinstated. The ones on sale now come back then, as they were.
     </Alert>
+  );
+}
+
+/** On the dashboard: the shop is on holiday, or still has to be verified. */
+function ShopReminders({ shop }) {
+  const status = shop.verification?.status ?? 'NONE';
+  return (
+    <>
+      {shop.onHoliday && (
+        <Alert severity="info" sx={{ mb: 3 }} action={<Button color="inherit" size="small" component={RouterLink} to="/seller/shop">Holiday mode</Button>}>
+          Your shop is on holiday{shop.holidayBackOn ? ` until ${shortDate(`${shop.holidayBackOn}T12:00:00`)}` : ''}: shoppers can&apos;t see your products until you are back.
+        </Alert>
+      )}
+      {isOpen(shop) && (status === 'NONE' || status === 'REJECTED') && (
+        <Alert severity="warning" sx={{ mb: 3 }} action={<Button color="inherit" size="small" component={RouterLink} to="/seller/shop">Verify your shop</Button>}>
+          {status === 'REJECTED'
+            ? 'The store couldn\'t verify your shop yet. Check its note and send your documents again.'
+            : 'Send your identity documents to get the Verified badge and be paid out.'}
+        </Alert>
+      )}
+    </>
   );
 }
 
@@ -81,6 +103,7 @@ export function SellerHomePage() {
         </>}
         actions={<AddProductButton shop={shop} />} />
       <PausedNotice shop={shop} />
+      <ShopReminders shop={shop} />
       {/* just approved: the catalog hears of the shop within seconds */}
       {error && <Alert severity={error.status === 403 ? 'info' : 'error'} sx={{ mb: 3 }}>{errorMessage(error)}</Alert>}
 
@@ -299,11 +322,16 @@ export function SellerShopPage() {
       <PageHeader title="Shop settings" description="How your shop appears to shoppers, and how the store reaches you." />
       <PausedNotice shop={shop} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 340px' }, gap: 3, alignItems: 'start' }}>
-        <Paper variant="outlined" sx={{ p: 3 }}>
-          <ShopForm key={shop.name + shop.description + shop.contactEmail} initial={shop} submitLabel="Save changes" busyLabel="Saving…"
-            busy={isLoading} error={error}
-            onSubmit={async (body) => { if (!(await update(body)).error) showToast('Shop settings saved'); }} />
-        </Paper>
+        <Box sx={{ display: 'grid', gap: 3, minWidth: 0 }}>
+          <Paper variant="outlined" sx={{ p: 3 }}>
+            <ShopForm key={shop.name + shop.description + shop.contactEmail} initial={shop} submitLabel="Save changes" busyLabel="Saving…"
+              busy={isLoading} error={error}
+              onSubmit={async (body) => { if (!(await update(body)).error) showToast('Shop settings saved'); }} />
+          </Paper>
+          <ShopPageSettings key={`page-${shop.logoUrl}-${shop.bannerUrl}-${shop.shippingPolicy}-${shop.returnPolicy}`} shop={shop} onSaved={showToast} />
+          <HolidaySettings key={`holiday-${shop.onHoliday}-${shop.holidayBackOn}-${shop.holidayMessage}`} shop={shop} onSaved={showToast} />
+          <VerificationSettings shop={shop} onSaved={showToast} />
+        </Box>
         <Box sx={{ display: 'grid', gap: 3 }}>
           <Paper variant="outlined" sx={{ p: 3 }}>
             <Typography variant="h4" component="h2" sx={{ mb: 1 }}>Shop page</Typography>

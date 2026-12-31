@@ -4,7 +4,9 @@ import com.dosh.ecommerce.selleraccountservice.client.CatalogClient;
 import com.dosh.ecommerce.selleraccountservice.client.CatalogClient.SellerUpdate;
 import com.dosh.ecommerce.selleraccountservice.client.NotificationClient;
 import com.dosh.ecommerce.selleraccountservice.client.NotificationClient.SellerEmail;
+import com.dosh.ecommerce.selleraccountservice.repository.ShopDocumentRepository;
 import com.dosh.ecommerce.selleraccountservice.repository.ShopRepository;
+import com.dosh.ecommerce.selleraccountservice.service.ShopService;
 import com.dosh.ecommerce.selleraccountservice.service.ShopOutbox;
 import com.jayway.jsonpath.JsonPath;
 import io.jsonwebtoken.Jwts;
@@ -16,12 +18,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.Date;
 import java.util.List;
 
@@ -32,6 +36,8 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -41,6 +47,8 @@ class ShopApiTest {
 
     @Autowired private MockMvc mvc;
     @Autowired private ShopRepository shops;
+    @Autowired private ShopDocumentRepository documents;
+    @Autowired private ShopService shopService;
     @Autowired private ShopOutbox outbox;
     @MockitoBean private CatalogClient catalog;
     @MockitoBean private NotificationClient notifications;
@@ -49,6 +57,7 @@ class ShopApiTest {
 
     @BeforeEach
     void clean() {
+        documents.deleteAll();
         shops.deleteAll();
         when(catalog.updateSeller(any(), any())).thenReturn(true);
         when(notifications.sellerEmail(any())).thenReturn(true);
@@ -60,7 +69,7 @@ class ShopApiTest {
                 .signWith(Keys.hmacShaKeyFor(SECRET.getBytes(StandardCharsets.UTF_8))).compact();
     }
 
-    private ResultActions as(String token, MockHttpServletRequestBuilder request) throws Exception {
+    private ResultActions as(String token, AbstractMockHttpServletRequestBuilder<?> request) throws Exception {
         return mvc.perform(token == null ? request : request.header("Authorization", "Bearer " + token));
     }
 
@@ -82,6 +91,118 @@ class ShopApiTest {
 
     private static long id(ResultActions result) throws Exception {
         return ((Number) JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.id")).longValue();
+    }
+
+    private ResultActions upload(String token, String name, byte[] bytes, String kind) throws Exception {
+        return as(token, multipart("/sellers/me/documents").file(new MockMultipartFile("file", name, "application/octet-stream", bytes))
+                .param("kind", kind));
+    }
+
+    private static final byte[] PDF = "%PDF-1.4\n% an identity card\n".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 13};
+
+    @Test
+    void shopsHaveAPageGoOnHolidayAndGetVerified() throws Exception {
+        String jane = token("jane", "USER", 7L);
+        String bob = token("bob", "USER", 8L);
+        long janes = id(apply(jane, "Noir Coffee"));
+        apply(bob, "Bob's Boots");
+        decide(janes, "approve", null).andExpect(status().isOk());
+
+        // the shop's page: logo, banner, policies
+        as(jane, put("/sellers/me/profile").contentType(MediaType.APPLICATION_JSON).content("""
+                {"logoUrl":"javascript:alert(1)"}""")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.details.logoUrl").value("Upload an image"));
+        as(jane, put("/sellers/me/profile").contentType(MediaType.APPLICATION_JSON).content("""
+                {"logoUrl":"/images/logo.png","bannerUrl":"https://cdn.example.com/b.jpg",
+                 "shippingPolicy":" Sent within 2 days. ","returnPolicy":"  "}""")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.shippingPolicy").value("Sent within 2 days."))
+                .andExpect(jsonPath("$.returnPolicy").doesNotExist());
+        mvc.perform(get("/shops/noir-coffee"))
+                .andExpect(jsonPath("$.logoUrl").value("/images/logo.png"))
+                .andExpect(jsonPath("$.bannerUrl").value("https://cdn.example.com/b.jpg"))
+                .andExpect(jsonPath("$.verified").value(false))
+                .andExpect(jsonPath("$.onHoliday").value(false));
+
+        // a holiday: products hidden (the catalog hears) until the day the shop is back
+        LocalDate today = LocalDate.now(java.time.ZoneOffset.UTC);
+        as(jane, put("/sellers/me/holiday").contentType(MediaType.APPLICATION_JSON).content("{\"backOn\":\"" + today + "\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.details.backOn").exists());
+        as(bob, put("/sellers/me/holiday").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isConflict()); // not open yet
+        as(jane, put("/sellers/me/holiday").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"backOn\":\"" + today.plusDays(3) + "\",\"message\":\" Back after the holidays \"}"))
+                .andExpect(jsonPath("$.onHoliday").value(true))
+                .andExpect(jsonPath("$.holidayMessage").value("Back after the holidays"));
+        outbox.send();
+        verify(catalog).updateSeller(janes, new SellerUpdate("jane", "Noir Coffee", "noir-coffee", true, true, false));
+        mvc.perform(get("/shops/noir-coffee"))
+                .andExpect(jsonPath("$.onHoliday").value(true))
+                .andExpect(jsonPath("$.holidayBackOn").value(today.plusDays(3).toString()));
+        // the day comes: open again by itself
+        var shop = shops.findById(janes).orElseThrow();
+        shop.startHoliday(today, "Back today");
+        shops.save(shop);
+        assertThat(shopService.endFinishedHolidays()).isEqualTo(1);
+        outbox.send();
+        verify(catalog).updateSeller(janes, new SellerUpdate("jane", "Noir Coffee", "noir-coffee", true, false, false));
+        as(jane, put("/sellers/me/holiday").contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(jsonPath("$.onHoliday").value(true));
+        as(jane, delete("/sellers/me/holiday")).andExpect(jsonPath("$.onHoliday").value(false));
+
+        // verification documents: private, checked by the store
+        upload(jane, "notes.txt", "hello".getBytes(StandardCharsets.UTF_8), "OTHER").andExpect(status().isUnsupportedMediaType());
+        upload(jane, "big.pdf", java.util.Arrays.copyOf(PDF, 10 * 1024 * 1024 + 1), "OTHER").andExpect(status().isPayloadTooLarge());
+        long registration = id(upload(jane, "C:\\docs\\registration.pdf", PDF, "BUSINESS_REGISTRATION").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name").value("registration.pdf"))
+                .andExpect(jsonPath("$.contentType").value("application/pdf")));
+        as(jane, post("/sellers/me/verification")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Add an identity document (ID card or passport) first."));
+        long identity = id(upload(jane, "id card.png", PNG, "IDENTITY").andExpect(jsonPath("$.contentType").value("image/png")));
+        as(jane, post("/sellers/me/verification")).andExpect(jsonPath("$.verification.status").value("SUBMITTED"))
+                .andExpect(jsonPath("$.verification.documents.length()").value(2));
+        upload(jane, "more.pdf", PDF, "OTHER").andExpect(status().isConflict());
+        as(jane, delete("/sellers/me/documents/" + registration)).andExpect(status().isConflict());
+        outbox.send();
+        assertThat(emails()).anySatisfy(e -> {
+            assertThat(e.event()).isEqualTo("VERIFICATION_SUBMITTED");
+            assertThat(e.to()).isEqualTo("boss@example.test");
+            assertThat(e.key()).startsWith("shop-" + janes + "-docs-1-");
+        });
+
+        // only the owner and the admins can open a document
+        as(jane, get("/sellers/me/documents/" + identity + "/file")).andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "image/png"))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(content().bytes(PNG));
+        as(bob, get("/sellers/me/documents/" + identity + "/file")).andExpect(status().isNotFound());
+        as(null, get("/sellers/me/documents/" + identity + "/file")).andExpect(status().isUnauthorized());
+        as(admin, get("/admin/sellers/" + janes + "/documents/" + identity + "/file")).andExpect(content().bytes(PNG));
+        as(bob, get("/admin/sellers/" + janes + "/documents/" + identity + "/file")).andExpect(status().isForbidden());
+
+        // refused with a reason, fixed, sent again, verified
+        decide(janes, "verification/reject", null).andExpect(status().isBadRequest());
+        decide(janes, "verification/reject", "The registration is for another business")
+                .andExpect(jsonPath("$.verification.status").value("REJECTED"))
+                .andExpect(jsonPath("$.verification.note").value("The registration is for another business"));
+        outbox.send();
+        assertThat(emails()).anySatisfy(e -> {
+            assertThat(e.event()).isEqualTo("VERIFICATION_REJECTED");
+            assertThat(e.note()).isEqualTo("The registration is for another business");
+        });
+        as(jane, delete("/sellers/me/documents/" + registration)).andExpect(status().isNoContent());
+        as(jane, post("/sellers/me/verification")).andExpect(jsonPath("$.verification.status").value("SUBMITTED"));
+        decide(janes, "verify", null).andExpect(jsonPath("$.verification.status").value("VERIFIED"))
+                .andExpect(jsonPath("$.verificationDecidedBy").value("boss"));
+        decide(janes, "verify", null).andExpect(status().isConflict());
+        outbox.send();
+        assertThat(emails()).anySatisfy(e -> assertThat(e.event()).isEqualTo("VERIFIED"));
+        verify(catalog).updateSeller(janes, new SellerUpdate("jane", "Noir Coffee", "noir-coffee", true, false, true));
+        mvc.perform(get("/shops/noir-coffee")).andExpect(jsonPath("$.verified").value(true));
+        mvc.perform(get("/internal/sellers/" + janes).header("X-Internal-Api-Key", "internal-test-key"))
+                .andExpect(jsonPath("$.verified").value(true));
+        upload(jane, "late.pdf", PDF, "OTHER").andExpect(status().isConflict());
+        as(admin, get("/admin/sellers").param("q", "noir")).andExpect(jsonPath("$.items[0].verification").value("VERIFIED"));
     }
 
     @Test
@@ -119,7 +240,7 @@ class ShopApiTest {
 
         // the catalog hears of each shop (closed for now); the admins of each application, once
         outbox.send();
-        verify(catalog).updateSeller(janes, new SellerUpdate("jane", "Café Noir & Co.", "cafe-noir-co", false));
+        verify(catalog).updateSeller(janes, new SellerUpdate("jane", "Café Noir & Co.", "cafe-noir-co", false, false, false));
         assertThat(emails()).extracting(SellerEmail::event, SellerEmail::to)
                 .containsOnly(org.assertj.core.groups.Tuple.tuple("APPLIED", "boss@example.test")).hasSize(3);
         outbox.send();
@@ -133,7 +254,7 @@ class ShopApiTest {
         decide(janes, "approve", null).andExpect(status().isConflict());
         outbox.send();
         outbox.send();
-        verify(catalog).updateSeller(janes, new SellerUpdate("jane", "Café Noir & Co.", "cafe-noir-co", true));
+        verify(catalog).updateSeller(janes, new SellerUpdate("jane", "Café Noir & Co.", "cafe-noir-co", true, false, false));
         List<SellerEmail> approved = emails().stream().filter(e -> e.event().equals("APPROVED")).toList();
         assertThat(approved).hasSize(2);
         assertThat(approved.get(0).key()).isEqualTo(approved.get(1).key());
@@ -166,11 +287,11 @@ class ShopApiTest {
                 .andExpect(jsonPath("$.error").value("This shop is suspended: reinstate it instead."));
         mvc.perform(get("/shops/cafe-noir-co")).andExpect(status().isNotFound());
         outbox.send();
-        verify(catalog, times(2)).updateSeller(janes, new SellerUpdate("jane", "Café Noir & Co.", "cafe-noir-co", false));
+        verify(catalog, times(2)).updateSeller(janes, new SellerUpdate("jane", "Café Noir & Co.", "cafe-noir-co", false, false, false));
         decide(janes, "reinstate", null).andExpect(jsonPath("$.status").value("APPROVED"));
         outbox.send();
         assertThat(emails()).extracting(SellerEmail::event).contains("SUSPENDED", "REINSTATED");
-        verify(catalog, times(2)).updateSeller(janes, new SellerUpdate("jane", "Café Noir & Co.", "cafe-noir-co", true));
+        verify(catalog, times(2)).updateSeller(janes, new SellerUpdate("jane", "Café Noir & Co.", "cafe-noir-co", true, false, false));
 
         // renaming keeps the address; the catalog gets the new name (retried if it was down)
         when(catalog.updateSeller(eq(janes), any())).thenReturn(false, true);
@@ -181,7 +302,7 @@ class ShopApiTest {
         outbox.send();
         as(admin, get("/admin/sellers/" + janes)).andExpect(jsonPath("$.catalogUpToDate").value(false));
         outbox.send();
-        verify(catalog, times(2)).updateSeller(janes, new SellerUpdate("jane", "Noir Coffee", "cafe-noir-co", true));
+        verify(catalog, times(2)).updateSeller(janes, new SellerUpdate("jane", "Noir Coffee", "cafe-noir-co", true, false, false));
         as(admin, get("/admin/sellers/" + janes)).andExpect(jsonPath("$.catalogUpToDate").value(true));
         as(carl, put("/sellers/me").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"noir coffee\",\"contactEmail\":\"c@example.test\"}")).andExpect(status().isConflict());

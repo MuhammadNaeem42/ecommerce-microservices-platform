@@ -49,6 +49,9 @@ const KIND = {
   SELLER_NEW_ORDER: 'New order (seller)',
   SELLER_ORDER_CANCELLED: 'Order cancelled (seller)',
   PAYOUT_REQUESTED: 'Payout request (staff)',
+  SELLER_VERIFICATION_SUBMITTED: 'Documents to check (staff)',
+  SELLER_VERIFIED: 'Shop verified (seller)',
+  SELLER_VERIFICATION_REJECTED: 'Documents sent back (seller)',
   PAYOUT_PAID: 'Payout paid (seller)',
   PAYOUT_REJECTED: 'Payout rejected (seller)',
 };

@@ -19,6 +19,10 @@ FROM eclipse-temurin:25-jre
 RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 WORKDIR /app
 COPY --from=build /build/target/seller-account-service.jar app.jar
+# Sellers' verification documents: a private volume, owned by the service's user so it can write to it.
+RUN mkdir -p /data/documents && chown app:app /data/documents
+ENV DOCUMENTS_DIR=/data/documents
+VOLUME /data/documents
 USER app
 ENV PORT=7500 \
     JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"

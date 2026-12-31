@@ -120,6 +120,15 @@ public class Product {
     public Seller getSeller() { return seller; }
     public void setSeller(Seller seller) { this.seller = seller; }
     public boolean isPausedWithShop() { return Boolean.TRUE.equals(pausedWithShop); }
+
+    /**
+     * Saved while its shop isn't selling (suspended or on holiday): hidden for now, and back on sale with the shop if
+     * the seller wants it on sale.
+     */
+    public void holdForShop(boolean wantedOnSale) {
+        this.active = false;
+        this.pausedWithShop = wantedOnSale ? Boolean.TRUE : null;
+    }
     public BigDecimal getPrice() { return price; }
     public void setPrice(BigDecimal price) { this.price = price; }
     public int getStock() { return stock; }
