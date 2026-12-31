@@ -47,12 +47,21 @@ function ReviewAction({ productId, review }) {
   return <Button component={RouterLink} to={to} size="small" variant="outlined" sx={{ mt: 1 }}>Write a review</Button>;
 }
 
+/** The order's summary, with "Write a review" (or the stars given) under each delivered item. */
+function ReviewableOrderSummary({ order }) {
+  const delivered = deliveredProductIds(order);
+  const { data: reviews } = useGetMyReviewsQuery(delivered, { skip: delivered.length === 0 });
+  return (
+    <OrderSummary order={order}
+      itemAction={(item, isDelivered) => isDelivered && reviews && (
+        <ReviewAction productId={item.productId} review={reviews.find((r) => r.productId === item.productId)} />
+      )} />
+  );
+}
+
 export function OrderDetailPage() {
   const { id } = useParams();
   const { data: order, isLoading, error } = useGetMyOrderQuery(id);
-  const delivered = order ? deliveredProductIds(order) : [];
-  const { data: reviews } = useGetMyReviewsQuery(delivered, { skip: delivered.length === 0 });
-  const reviewOf = (productId) => reviews?.find((r) => r.productId === productId);
   return (
     <Container maxWidth="md" sx={{ pt: { xs: 3, md: 5 } }}>
       <Button component={RouterLink} to="/orders" sx={{ mb: 2, ml: -1 }}>All orders</Button>
@@ -62,10 +71,7 @@ export function OrderDetailPage() {
         <>
           <Typography variant="h1" sx={{ mb: 0.5, fontSize: { xs: '2rem', md: '2.5rem' } }}>Order #{order.orderId}</Typography>
           <Typography sx={{ color: 'text.secondary', mb: 3 }}>Placed {shortDate(order.createdAt)}</Typography>
-          <OrderSummary order={order}
-            itemAction={(item, isDelivered) => isDelivered && reviews && (
-              <ReviewAction productId={item.productId} review={reviewOf(item.productId)} />
-            )} />
+          <ReviewableOrderSummary order={order} />
           {order.cancellable && <Box sx={{ mt: 4 }}><CancelOrderButton order={order} /></Box>}
           <OrderReturns order={order} />
         </>
@@ -89,7 +95,8 @@ export default function OrdersPage() {
         </EmptyState>
       )}
       {orders?.map((o) => (
-        <Accordion key={o.orderId} variant="outlined" disableGutters sx={{ mb: 1, '&::before': { display: 'none' } }}>
+        <Accordion key={o.orderId} variant="outlined" disableGutters sx={{ mb: 1, '&::before': { display: 'none' } }}
+          slotProps={{ transition: { unmountOnExit: true } }}>
           <AccordionSummary expandIcon={<ExpandMore />}>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: { xs: 1, sm: 3 }, width: '100%', pr: 1 }}>
               <Typography sx={{ fontWeight: 700, minWidth: 90 }}>#{o.orderId}</Typography>
@@ -102,7 +109,7 @@ export default function OrdersPage() {
             </Box>
           </AccordionSummary>
           <AccordionDetails>
-            <OrderSummary order={o} />
+            <ReviewableOrderSummary order={o} />
             {(o.cancellable || o.fulfillmentStatus === 'DELIVERED') && (
               <Box sx={{ mt: 3, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
                 {o.cancellable && <CancelOrderButton order={o} />}
