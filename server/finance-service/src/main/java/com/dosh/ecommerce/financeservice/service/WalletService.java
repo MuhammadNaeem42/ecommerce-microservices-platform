@@ -80,6 +80,12 @@ public class WalletService {
     /** shopStatus: null for an admin's view (no payout advice then). */
     @Transactional(readOnly = true)
     public WalletView view(Long sellerId, String shopName, String shopStatus) {
+        return view(sellerId, shopName, shopStatus, true);
+    }
+
+    /** verified: whether the store has checked the shop's identity documents (payouts need it). */
+    @Transactional(readOnly = true)
+    public WalletView view(Long sellerId, String shopName, String shopStatus, boolean verified) {
         Instant now = Instant.now();
         Optional<SellerWallet> wallet = wallets.findById(sellerId);
         String currency = wallet.map(SellerWallet::getCurrency).orElse(defaultCurrency);
@@ -93,6 +99,8 @@ public class WalletService {
         if (shopStatus != null) {
             if (!"APPROVED".equals(shopStatus)) {
                 blocked = "Payouts are paused while your shop is suspended.";
+            } else if (!verified) {
+                blocked = "Verify your shop to be paid out: send your identity documents from Shop settings.";
             } else if (!cipher.isConfigured()) {
                 blocked = "Payouts are switched off on this store for now.";
             } else if (account.isEmpty()) {

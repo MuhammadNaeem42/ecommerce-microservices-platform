@@ -101,7 +101,8 @@ public class CatalogQueryService {
                 ref(p.getBrand()), ref(p.getDepartment()), ref(p.getCategory()), p.getStock(), p.getStock() > 0,
                 p.isActive(), related, p.getRatingAverage(), p.getRatingCount(), variants(p),
                 SizeGuides.parse(p.getCategory().getSizeGuide()),
-                p.getSeller() == null ? null : new Ref(p.getSeller().getId(), p.getSeller().getName(), p.getSeller().getSlug()));
+                p.getSeller() == null ? null : new Ref(p.getSeller().getId(), p.getSeller().getName(), p.getSeller().getSlug()),
+                p.getSeller() != null && p.getSeller().isVerified());
     }
 
     /** Products by id, including inactive ones (flagged), so the bag and checkout can explain what changed. */

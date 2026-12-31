@@ -6,6 +6,7 @@ import com.dosh.ecommerce.selleraccountservice.client.NotificationClient;
 import com.dosh.ecommerce.selleraccountservice.client.NotificationClient.SellerEmail;
 import com.dosh.ecommerce.selleraccountservice.entity.Shop;
 import com.dosh.ecommerce.selleraccountservice.entity.ShopStatus;
+import com.dosh.ecommerce.selleraccountservice.entity.VerificationStatus;
 import com.dosh.ecommerce.selleraccountservice.repository.ShopRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,7 +61,8 @@ public class ShopOutbox {
             if (shop.needsSync()) {
                 int round = shop.getSyncRound();
                 boolean open = shop.getStatus() == ShopStatus.APPROVED;
-                if (catalog.updateSeller(shop.getId(), new SellerUpdate(shop.getOwnerUsername(), shop.getName(), shop.getSlug(), open))) {
+                if (catalog.updateSeller(shop.getId(), new SellerUpdate(shop.getOwnerUsername(), shop.getName(), shop.getSlug(), open,
+                        open && shop.isOnHoliday(), shop.isVerified()))) {
                     shops.markSynced(shop.getId(), round);
                 }
             }
@@ -71,6 +73,25 @@ public class ShopOutbox {
                         event, shop.getId(), shop.getName(), shop.getSlug(), shop.getOwnerUsername(), shop.getEmailNote());
                 if (notifications.sellerEmail(email)) {
                     shops.markEmailed(shop.getId(), round);
+                }
+            }
+            if (shop.getPendingVerificationEmail() != null) {
+                int round = shop.getVerificationEmailRound();
+                String event = shop.getPendingVerificationEmail();
+                SellerEmail email = new SellerEmail("shop-" + shop.getId() + "-v" + round + "-" + event, shop.getContactEmail(),
+                        event, shop.getId(), shop.getName(), shop.getSlug(), shop.getOwnerUsername(), shop.getVerificationNote());
+                if (notifications.sellerEmail(email)) {
+                    shops.markVerificationEmailed(shop.getId(), round);
+                }
+            }
+            if (shop.isVerificationAdminPending()) {
+                int round = shop.getVerificationRound();
+                // decided before the email went out, or nobody to tell: nothing to send
+                boolean sent = shop.getVerification() != VerificationStatus.SUBMITTED || adminEmails.stream().allMatch(to ->
+                        notifications.sellerEmail(new SellerEmail("shop-" + shop.getId() + "-docs-" + round + "-" + shortHash(to), to,
+                                "VERIFICATION_SUBMITTED", shop.getId(), shop.getName(), shop.getSlug(), shop.getOwnerUsername(), null)));
+                if (sent) {
+                    shops.markVerificationAdminsEmailed(shop.getId(), round);
                 }
             }
             if (shop.isAdminEmailPending()) {

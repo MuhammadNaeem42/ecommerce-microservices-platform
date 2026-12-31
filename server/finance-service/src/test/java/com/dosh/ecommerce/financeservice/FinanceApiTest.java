@@ -44,8 +44,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class FinanceApiTest {
 
     private static final String SECRET = "unit-test-secret-unit-test-secret";
-    private static final Shop NOIR = new Shop(7L, "Noir Coffee", "noir-coffee", "APPROVED", "noir", "noir@example.test");
-    private static final Shop BEE = new Shop(8L, "Atelier Bee", "atelier-bee", "SUSPENDED", "bee", "bee@example.test");
+    private static final Shop NOIR = new Shop(7L, "Noir Coffee", "noir-coffee", "APPROVED", "noir", "noir@example.test", true);
+    private static final Shop BEE = new Shop(8L, "Atelier Bee", "atelier-bee", "SUSPENDED", "bee", "bee@example.test", true);
+    private static final Shop NEW_SHOP = new Shop(9L, "New Shop", "new-shop", "APPROVED", "newbie", "new@example.test", false);
     private static final String KETTLE = """
             {"orderItemId":%d,"productId":2,"productName":"Pour-over Kettle","categoryId":31,"categoryName":"Kitchen",
              "quantity":1,"unitPriceCents":3000,"lineTotalCents":3000}""";
@@ -85,6 +86,7 @@ class FinanceApiTest {
         when(sellers.byOwner("noir")).thenReturn(Optional.of(NOIR));
         when(sellers.byOwner("bee")).thenReturn(Optional.of(BEE));
         when(sellers.byOwner("jane")).thenReturn(Optional.empty());
+        when(sellers.byOwner("newbie")).thenReturn(Optional.of(NEW_SHOP));
         when(sellers.byId(7L)).thenReturn(new Lookup(Found.FOUND, NOIR));
         when(sellers.byId(8L)).thenReturn(new Lookup(Found.FOUND, BEE));
         when(notifications.payoutEmail(any())).thenReturn(true);
@@ -268,6 +270,11 @@ class FinanceApiTest {
         json(bee, post("/seller/finance/payouts"), "{\"amount\":20}").andExpect(status().isForbidden());
         as(jane, get("/seller/finance")).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.error").value("You don't have a shop yet."));
+        // a shop the store hasn't verified yet can't be paid out
+        String newbie = token("newbie", "USER");
+        as(newbie, get("/seller/finance"))
+                .andExpect(jsonPath("$.wallet.payoutBlocked").value(org.hamcrest.Matchers.startsWith("Verify your shop to be paid out")));
+        json(newbie, post("/seller/finance/payouts"), "{\"amount\":20}").andExpect(status().isForbidden());
     }
 
     @Test

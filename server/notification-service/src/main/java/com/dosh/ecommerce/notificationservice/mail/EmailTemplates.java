@@ -401,6 +401,32 @@ public class EmailTemplates {
                 link = shopPage;
                 linkLabel = "See your shop page";
             }
+            case VERIFICATION_SUBMITTED -> {
+                subject = "Documents to check: " + shop;
+                lines.add(r.ownerUsername().trim() + " sent the documents to verify \"" + shop + "\".");
+                lines.add("Check that they match the shop and its owner, then verify the shop or say what is wrong. "
+                        + "Verified shops get a badge and can be paid out.");
+                link = publicUrl + "/admin/sellers/" + r.shopId();
+                linkLabel = "Check the documents";
+                footnote = "You get these because your address is in ADMIN_EMAILS.";
+            }
+            case VERIFIED -> {
+                subject = "Your shop " + shop + " is verified";
+                lines.add(storeName + " has checked your documents: your shop is verified.");
+                lines.add("Shoppers see a Verified badge on your shop page, and you can now ask for payouts.");
+                link = shopPage;
+                linkLabel = "See your shop page";
+            }
+            case VERIFICATION_REJECTED -> {
+                subject = "About your shop's documents: " + shop;
+                lines.add(storeName + " couldn't verify your shop with the documents you sent.");
+                if (reason != null) {
+                    lines.add("Reason: " + reason);
+                }
+                lines.add("Add the right documents in your shop settings and send them again.");
+                link = publicUrl + "/seller/shop";
+                linkLabel = "Open shop settings";
+            }
             default -> throw new IllegalArgumentException("Unknown seller event " + r.event());
         }
         StringBuilder text = new StringBuilder("Hi,\n\n");

@@ -12,6 +12,7 @@ import Skeleton from '@mui/material/Skeleton';
 import Snackbar from '@mui/material/Snackbar';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import VerifiedOutlined from '@mui/icons-material/VerifiedOutlined';
 import { useGetProductQuery } from '../api/catalogApi';
 import { errorMessage } from '../api/api';
 import { addToBag, bagKey, MAX_PER_PRODUCT, selectBagItems } from '../app/bagSlice';
@@ -149,6 +150,9 @@ export default function ProductPage() {
           {product.seller && (
             <Typography sx={{ mt: 0.75, color: 'text.secondary' }}>
               Sold by <Link component={RouterLink} to={`/shops/${product.seller.slug}`} sx={{ fontWeight: 700 }}>{product.seller.name}</Link>
+              {product.sellerVerified && (
+                <VerifiedOutlined color="success" titleAccess="Verified seller" sx={{ fontSize: '1.1rem', verticalAlign: 'text-bottom', ml: 0.5 }} />
+              )}
             </Typography>
           )}
           {product.reviewCount > 0 && (

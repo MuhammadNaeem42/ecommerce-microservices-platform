@@ -33,7 +33,7 @@ public class SellerFinanceController {
     @GetMapping
     public SellerFinance overview(Authentication auth) {
         Shop shop = access.current(auth);
-        return new SellerFinance(wallets.view(shop.id(), shop.name(), shop.status()), commission.forSeller(shop.id()));
+        return new SellerFinance(wallets.view(shop.id(), shop.name(), shop.status(), shop.verified()), commission.forSeller(shop.id()));
     }
 
     @GetMapping("/entries")

@@ -5,6 +5,7 @@ import com.dosh.ecommerce.selleraccountservice.entity.ShopStatus;
 import com.dosh.ecommerce.selleraccountservice.service.ShopService;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 /** Seller applications and shops, for the store's admins (ADMIN role, see SecurityConfig). */
@@ -54,5 +55,21 @@ public class AdminShopController {
     @PostMapping("/{id}/reinstate")
     public AdminShop reinstate(@PathVariable Long id, Authentication auth) {
         return shops.reinstate(id, auth.getName());
+    }
+
+    /** The shop's identity documents are in order: it gets the Verified badge and can be paid out. */
+    @PostMapping("/{id}/verify")
+    public AdminShop verify(@PathVariable Long id, Authentication auth) {
+        return shops.verify(id, auth.getName());
+    }
+
+    @PostMapping("/{id}/verification/reject")
+    public AdminShop rejectVerification(@PathVariable Long id, @Valid @RequestBody DecisionRequest request, Authentication auth) {
+        return shops.rejectVerification(id, request.reason(), auth.getName());
+    }
+
+    @GetMapping("/{id}/documents/{documentId}/file")
+    public ResponseEntity<byte[]> documentFile(@PathVariable Long id, @PathVariable Long documentId) {
+        return DocumentResponses.download(shops.adminDocumentFile(id, documentId));
     }
 }

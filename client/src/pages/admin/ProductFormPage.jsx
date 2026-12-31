@@ -32,6 +32,8 @@ const EMPTY = { name: '', description: '', brandId: '', departmentId: '', catego
 /** The form's values for a saved product (AdminProductDetail). */
 const toForm = (p) => ({
   ...p,
+  // a product hidden only because its shop is on holiday: "For sale" is whether it comes back then
+  active: p.active || Boolean(p.seller?.onHoliday && p.seller?.pausedWithShop),
   description: p.description ?? '',
   price: String(p.price),
   stock: String(p.stock),
@@ -180,6 +182,12 @@ export function ProductForm({ id, query, choices, saving: [save, { error: saveEr
         actions={editing && <Button color="error" onClick={() => setConfirmDelete(true)}>Delete</Button>}
       />
       {notice}
+      {product?.seller?.onHoliday && (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          {product.seller.name} is on holiday, so this product is hidden until the shop is back. &quot;For sale&quot; says
+          whether it goes back on sale then.
+        </Alert>
+      )}
       <Box component="form" noValidate onSubmit={handleSubmit(onSubmit)}
         sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 340px' }, gap: 3, alignItems: 'start' }}>
         <Box sx={{ display: 'grid', gap: 3 }}>

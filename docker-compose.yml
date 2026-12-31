@@ -188,7 +188,11 @@ services:
       COMMON_DATA_SERVICE_URL: http://common-data-service:9000
       NOTIFICATION_SERVICE_URL: http://notification-service:9150
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      STORE_TIME_ZONE: ${STORE_TIME_ZONE:-UTC}
       ALLOWED_ORIGINS: ${PUBLIC_URL:-${REACT_CLIENT_URL:-http://localhost:3000}}
+    volumes:
+      # sellers' verification documents: private, never served by the web server
+      - seller-documents:/data/documents
 
   # Saved items ("wishlist") of signed-in customers.
   wishlist-service:
@@ -333,3 +337,4 @@ services:
 volumes:
   mysql-data:
   catalog-uploads:
+  seller-documents:

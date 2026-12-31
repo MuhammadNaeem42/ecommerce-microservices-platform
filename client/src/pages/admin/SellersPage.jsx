@@ -4,6 +4,7 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
+import VerifiedOutlined from '@mui/icons-material/VerifiedOutlined';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -26,10 +27,12 @@ import Typography from '@mui/material/Typography';
 import SearchIcon from '@mui/icons-material/Search';
 import { errorMessage, fieldErrors } from '../../api/api';
 import {
-  SHOP_STATUS, useDecideSellerMutation, useGetAdminSellerCountsQuery, useGetAdminSellerQuery, useGetAdminSellersQuery,
+  SHOP_STATUS, VERIFICATION, useDecideSellerMutation, useGetAdminSellerCountsQuery, useGetAdminSellerQuery, useGetAdminSellersQuery,
 } from '../../api/sellerApi';
 import { STORE_NAME } from '../../config';
 import { dateTime, shortDate } from '../../utils/format';
+import ShopDocuments from '../../components/ShopDocuments';
+import { imageSrc } from '../../config';
 import { PageHeader, StatTile } from './common';
 import { useDebounced, useToast } from './helpers';
 
@@ -100,7 +103,13 @@ export default function SellersPage() {
                     {s.ownerUsername}
                     <Typography variant="body2" sx={{ color: 'text.secondary' }}>{s.contactEmail}</Typography>
                   </TableCell>
-                  <TableCell><ShopStatusChip status={s.status} /></TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    <ShopStatusChip status={s.status} />
+                    {s.verification === 'VERIFIED' && (
+                      <VerifiedOutlined color="success" titleAccess="Verified" sx={{ fontSize: '1.1rem', ml: 0.75, verticalAlign: 'middle' }} />
+                    )}
+                    {s.verification === 'SUBMITTED' && <Chip size="small" label="Documents to check" color="warning" variant="outlined" sx={{ ml: 0.75 }} />}
+                  </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{shortDate(s.createdAt)}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{s.decidedAt ? shortDate(s.decidedAt) : '–'}</TableCell>
                 </TableRow>
@@ -133,6 +142,10 @@ const ACTIONS = {
     intro: 'Its products are hidden from the store at once, and the seller can no longer change them. The seller is emailed your reason. Reinstating the shop puts back what it had on sale.' },
   reinstate: { title: 'Reinstate this shop?', confirm: 'Reinstate', done: 'Shop reinstated',
     intro: 'The products it had on sale go back in the store, and the seller can manage them again. The seller is emailed.' },
+  verify: { title: 'Verify this shop?', confirm: 'Verify', done: 'Shop verified',
+    intro: 'Only once you have checked that the documents match the shop and the person running it. The shop gets the Verified badge and can be paid out. The seller is emailed.' },
+  'verification/reject': { title: 'Send the documents back?', confirm: 'Send back', done: 'Documents sent back', reason: true, destructive: true,
+    intro: 'The seller is emailed your reason, and can fix the documents and send them again.' },
 };
 
 function DecisionDialog({ action, shop, onClose, onDone }) {
@@ -190,6 +203,7 @@ export function SellerDetailPage() {
   if (isLoading) return <Skeleton variant="rectangular" height={420} />;
   if (error) return <Alert severity="error">{error.status === 404 ? 'Shop not found.' : errorMessage(error)}</Alert>;
   const s = shop;
+  const v = s.verification ?? { status: 'NONE', documents: [] };
   return (
     <>
       <Button component={RouterLink} to="/admin/sellers" sx={{ ml: -1, mb: 1 }}>All sellers</Button>
@@ -221,6 +235,20 @@ export function SellerDetailPage() {
             <Row label="Contact email"><Link href={`mailto:${s.contactEmail}`}>{s.contactEmail}</Link></Row>
             <Row label="Last changed">{dateTime(s.updatedAt)}</Row>
           </Box>
+          <Typography variant="h4" component="h2" sx={{ mt: 4, mb: 2 }}>Shop page</Typography>
+          <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: { sm: '170px 1fr' }, gap: 1 }}>
+            <Row label="Logo">{s.logoUrl
+              ? <Box component="img" src={imageSrc(s.logoUrl)} alt="Logo" sx={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 1, border: 1, borderColor: 'divider' }} />
+              : 'None'}</Row>
+            <Row label="Banner">{s.bannerUrl
+              ? <Box component="img" src={imageSrc(s.bannerUrl)} alt="Banner" sx={{ width: '100%', maxWidth: 360, aspectRatio: '4 / 1', objectFit: 'cover', borderRadius: 1 }} />
+              : 'None'}</Row>
+            <Row label="Shipping policy"><Box component="span" sx={{ whiteSpace: 'pre-line' }}>{s.shippingPolicy || 'None given.'}</Box></Row>
+            <Row label="Return policy"><Box component="span" sx={{ whiteSpace: 'pre-line' }}>{s.returnPolicy || 'None given.'}</Box></Row>
+            <Row label="Holiday">{s.onHoliday
+              ? `On holiday${s.holidayBackOn ? ` until ${s.holidayBackOn}` : ''}: its products are hidden.${s.holidayMessage ? ` "${s.holidayMessage}"` : ''}`
+              : 'Not on holiday'}</Row>
+          </Box>
         </Paper>
         <Box sx={{ display: 'grid', gap: 3 }}>
           <Paper variant="outlined" sx={{ p: 3 }}>
@@ -229,6 +257,25 @@ export function SellerDetailPage() {
               <Typography>{SHOP_STATUS[s.status]?.admin} {dateTime(s.decidedAt)}{s.decidedBy ? ` by ${s.decidedBy}` : ''}.</Typography>
             ) : <Typography sx={{ color: 'text.secondary' }}>Waiting for you.</Typography>}
             {s.statusNote && <Typography sx={{ mt: 1 }}>Reason given: {s.statusNote}</Typography>}
+          </Paper>
+          <Paper variant="outlined" sx={{ p: 3, display: 'grid', gap: 1.5 }} component="section" aria-labelledby="verification-heading">
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+              <Typography id="verification-heading" variant="h4" component="h2">Verification</Typography>
+              <Chip size="small" label={VERIFICATION[v.status].label} color={VERIFICATION[v.status].color} />
+            </Box>
+            {v.status === 'NONE' && <Typography sx={{ color: 'text.secondary' }}>No documents sent yet. Shops need verifying to be paid out.</Typography>}
+            {v.status === 'SUBMITTED' && <Typography>Waiting for you: check the documents match the shop and its owner.</Typography>}
+            {v.decidedAt && v.status !== 'SUBMITTED' && (
+              <Typography>{VERIFICATION[v.status].label} {dateTime(v.decidedAt)}{s.verificationDecidedBy ? ` by ${s.verificationDecidedBy}` : ''}.</Typography>
+            )}
+            {v.note && v.status === 'REJECTED' && <Typography>Reason given: {v.note}</Typography>}
+            <ShopDocuments documents={v.documents} path={(d) => `seller/admin/sellers/${s.id}/documents/${d.id}/file`} />
+            {v.status === 'SUBMITTED' && (
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                <Button variant="contained" onClick={() => setDialog('verify')}>Verify</Button>
+                <Button color="error" onClick={() => setDialog('verification/reject')}>Send back</Button>
+              </Box>
+            )}
           </Paper>
           <Paper variant="outlined" sx={{ p: 3, display: 'grid', gap: 1, justifyItems: 'start' }}>
             <Typography variant="h4" component="h2">Products and orders</Typography>

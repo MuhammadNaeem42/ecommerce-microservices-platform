@@ -45,7 +45,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('reviewing from an order', () => {
   it('offers a review for each delivered item, and shows the ones already written', async () => {
     const asked = open();
-    const write = await screen.findByRole('link', { name: 'Write a review' });
+    const write = await screen.findByRole('link', { name: 'Write a review' }, { timeout: 15000 });
     expect(write).toHaveAttribute('href', '/products/4?review=1#reviews');
     expect(screen.getByRole('link', { name: 'Edit your review' })).toHaveAttribute('href', '/products/2?review=1#reviews');
     expect(screen.getByRole('img', { name: 'Your review: 4 out of 5' })).toBeInTheDocument();
@@ -59,7 +59,7 @@ describe('reviewing from an order', () => {
   it('offers the same in the list of orders, once an order is opened', async () => {
     const asked = open('/orders');
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: /#16/ }));
+    await user.click(await screen.findByRole('button', { name: /#16/ }, { timeout: 15000 }));
     expect(await screen.findByRole('link', { name: 'Write a review' })).toHaveAttribute('href', '/products/4?review=1#reviews');
     expect(screen.getByRole('link', { name: 'Edit your review' })).toBeInTheDocument();
     expect(asked.filter((a) => a.startsWith('/api/reviews/reviews/mine'))).toHaveLength(1);

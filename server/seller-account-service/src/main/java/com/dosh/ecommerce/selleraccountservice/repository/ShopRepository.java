@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -30,6 +31,7 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
     /** Shops the outbox job still has to tell someone about. */
     @Query("""
             select s from Shop s where s.syncedRound < s.syncRound or s.pendingEmail is not null or s.adminEmailPending = true
+               or s.pendingVerificationEmail is not null or s.verificationAdminPending = true
             order by s.updatedAt, s.id
             """)
     List<Shop> findOutstanding(Pageable pageable);
@@ -49,4 +51,17 @@ public interface ShopRepository extends JpaRepository<Shop, Long>, JpaSpecificat
     @Transactional
     @Query("update Shop s set s.adminEmailPending = false where s.id = :id and s.applicationRound = :round")
     int markAdminsEmailed(@Param("id") Long id, @Param("round") int round);
+
+    @Modifying
+    @Transactional
+    @Query("update Shop s set s.pendingVerificationEmail = null where s.id = :id and s.verificationEmailRound = :round")
+    int markVerificationEmailed(@Param("id") Long id, @Param("round") int round);
+
+    @Modifying
+    @Transactional
+    @Query("update Shop s set s.verificationAdminPending = false where s.id = :id and s.verificationRound = :round")
+    int markVerificationAdminsEmailed(@Param("id") Long id, @Param("round") int round);
+
+    /** Shops whose holiday is over: back on that day or earlier. */
+    List<Shop> findByOnHolidayTrueAndHolidayBackOnLessThanEqual(LocalDate today);
 }
